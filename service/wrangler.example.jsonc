@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-deepal",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Optional: set your Cloudflare account ID or export CLOUDFLARE_ACCOUNT_ID.
+  // "account_id": "your-cloudflare-account-id",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "CAR", "class_name": "Car" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Car"] }],
+  "observability": { "enabled": true },
+  // Watchdog only: the Durable Object's own alarm handles adaptive polling.
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "vars": {
+    // Sales country code for your Changan / Deepal account (e.g. "NO", "AU", "TH", "PK", "GB").
+    "COUNTRY": "PK",
+    // Gateway environment from homey-deepal / ha-deepal-alternative (e.g. "release_ase", "release_eu").
+    "ENVIRONMENT": "release_ase",
+    // Optional Cloudflare Durable Object region hint ("wnam", "enam", "weur", "eeur", "apac").
+    "LOCATION_HINT": "apac"
+  }
+  // Required Worker secret (npx wrangler secret put APP_TOKEN):
+  //   APP_TOKEN    — random bearer token shared with your iOS app (e.g. `openssl rand -hex 32`)
+  //
+  // Optional APNs push & Live Activity secrets:
+  //   APNS_KEY     — contents of your Apple Push Notification AuthKey_*.p8 file
+  //   APNS_KEY_ID  — 10-character Apple Key ID
+  //   APNS_TEAM_ID — 10-character Apple Developer Team ID
+  //   APNS_TOPIC   — your app's bundle ID (e.g. com.yourname.mydeepal)
+}

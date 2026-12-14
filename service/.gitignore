@@ -1,0 +1,6 @@
+node_modules/
+.dev-session.json
+.dev.vars
+.wrangler/
+.prod-token
+.prod-url

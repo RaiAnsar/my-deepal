@@ -1,0 +1,217 @@
+import Foundation
+
+public enum APIError: Error, Equatable, Sendable {
+    /// No service URL or token saved yet.
+    case notConfigured
+    /// 401: the token is wrong.
+    case unauthorized
+    /// 502 (or a service-side refusal) with the service's own message.
+    case service(message: String?)
+    /// Any other non-2xx status.
+    case http(status: Int)
+    /// The answer was not the JSON we expected.
+    case decoding
+    /// No connection, timeout, bad host.
+    case network(String)
+    /// A 200 that carries {error, message}: bad_pin, pin_rejected, bad_token, no_pending_login.
+    case rejected(code: String, message: String?)
+}
+
+extension APIError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notConfigured: "Set the service address and token in Settings."
+        case .unauthorized: "The service did not accept the app token. Check it in Settings."
+        case let .service(message): message ?? "The service could not complete that."
+        case let .http(status): "The service answered with an unexpected status (\(status))."
+        case .decoding: "The service sent something the app could not read."
+        case let .network(text): text
+        case let .rejected(code, message):
+            switch code {
+            case "bad_pin": "The PIN must be exactly 6 digits."
+            case "pin_rejected": message ?? "The car did not accept that PIN."
+            case "no_pending_login": "Ask for a new code first."
+            default: message ?? "The service refused that (\(code))."
+            }
+        }
+    }
+}
+
+public struct ServiceConfig: Sendable, Equatable {
+    public var baseURL: URL
+    public var token: String
+
+    public init(baseURL: URL, token: String) {
+        self.baseURL = baseURL
+        self.token = token
+    }
+}
+
+/// A thin async client of the Deepal service. The URLSession is injected so tests can stub it.
+public struct APIClient: Sendable {
+    public let config: ServiceConfig
+    private let session: URLSession
+
+    public init(config: ServiceConfig, session: URLSession = .shared) {
+        self.config = config
+        self.session = session
+    }
+
+    // MARK: Endpoints
+
+    public func state() async throws -> ServiceState {
+        try await send("GET", "v1/state")
+    }
+
+    /// Returns the service's answer. A refusal that still carries {ok:false,...} comes back as a response, not a throw.
+    public func command(_ command: Command, waitSeconds: Int? = nil) async throws -> CommandResponse {
+        let wait = waitSeconds ?? 45
+        let request = CommandRequest(command, waitSeconds: waitSeconds)
+        // The service holds the request while it waits for the car; give the connection longer than that.
+        return try await send("POST", "v1/command", body: request, timeout: TimeInterval(wait) + 20, passThroughOK: true)
+    }
+
+    public func registerDevice(token: String, environment: String, liveActivityStartToken: String? = nil) async throws {
+        struct Body: Encodable { var token: String; var environment: String; var liveActivityStartToken: String? }
+        let _: Ack = try await send("POST", "v1/devices", body: Body(token: token, environment: environment, liveActivityStartToken: liveActivityStartToken), rejectsErrorBody: true)
+    }
+
+    public func registerLiveActivity(token: String, environment: String? = nil) async throws {
+        struct Body: Encodable { var token: String; var environment: String? }
+        let _: Ack = try await send("POST", "v1/live-activity", body: Body(token: token, environment: environment), rejectsErrorBody: true)
+    }
+
+    public func events(limit: Int = 50) async throws -> [ServiceEvent] {
+        try await send("GET", "v1/events", query: [URLQueryItem(name: "limit", value: String(limit))])
+    }
+
+    public func settings() async throws -> ServiceSettings {
+        try await send("GET", "v1/settings")
+    }
+
+    public func settings(timeout: TimeInterval) async throws -> ServiceSettings {
+        try await send("GET", "v1/settings", timeout: timeout)
+    }
+
+    public func updateSettings(_ patch: SettingsPatch) async throws -> ServiceSettings {
+        try await send("PUT", "v1/settings", body: patch)
+    }
+
+    public func setPIN(_ pin: String) async throws {
+        struct Body: Encodable { var pin: String }
+        let _: Ack = try await send("PUT", "v1/pin", body: Body(pin: pin), rejectsErrorBody: true)
+    }
+
+    public func requestLoginCode(email: String) async throws {
+        struct Body: Encodable { var email: String }
+        let _: Ack = try await send("POST", "v1/login/request", body: Body(email: email), rejectsErrorBody: true)
+    }
+
+    public func verifyLogin(code: String) async throws -> ServiceState {
+        struct Body: Encodable { var code: String }
+        return try await send("POST", "v1/login/verify", body: Body(code: code), rejectsErrorBody: true)
+    }
+
+    /// POST /v1/poll: re-read the car without waking it.
+    public func poll() async throws -> ServiceState {
+        try await send("POST", "v1/poll", timeout: 60)
+    }
+
+    // MARK: Plumbing
+
+    struct Ack: Decodable {
+        var ok: Bool?
+        var push: Bool?
+    }
+
+    private struct ErrorBody: Decodable {
+        var error: String?
+        var message: String?
+    }
+
+    private struct OKProbe: Decodable { var ok: Bool }
+
+    private func makeRequest(_ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable)?, timeout: TimeInterval) throws -> URLRequest {
+        var components = URLComponents(url: config.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        if !query.isEmpty { components?.queryItems = query }
+        guard let url = components?.url else { throw APIError.notConfigured }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(AnyEncodable(body))
+        }
+        return request
+    }
+
+    private func send<T: Decodable>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
+        timeout: TimeInterval = 30, rejectsErrorBody: Bool = false, passThroughOK: Bool = false
+    ) async throws -> T {
+        let request = try makeRequest(method, path, query: query, body: body, timeout: timeout)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError {
+            throw APIError.network(Self.describe(error))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw APIError.network(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.decoding }
+
+        switch http.statusCode {
+        case 200..<300:
+            if rejectsErrorBody, let e = try? JSONDecoder().decode(ErrorBody.self, from: data), let code = e.error {
+                throw APIError.rejected(code: code, message: e.message)
+            }
+            return try decode(data)
+        case 401:
+            throw APIError.unauthorized
+        default:
+            // A command refusal still has the {ok:false,...} shape; hand that back to the caller to word.
+            if passThroughOK, (try? JSONDecoder().decode(OKProbe.self, from: data)) != nil, let value: T = try? decode(data) {
+                return value
+            }
+            if let e = try? JSONDecoder().decode(ErrorBody.self, from: data), http.statusCode == 502 || e.message != nil {
+                throw APIError.service(message: e.message)
+            }
+            if http.statusCode == 502 { throw APIError.service(message: nil) }
+            throw APIError.http(status: http.statusCode)
+        }
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding
+        }
+    }
+
+    private static func describe(_ error: URLError) -> String {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: "No internet connection."
+        case .timedOut: "The service took too long to answer."
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: "Could not reach the service. Check the address in Settings."
+        case .secureConnectionFailed, .serverCertificateUntrusted: "Could not make a secure connection to the service."
+        default: error.localizedDescription
+        }
+    }
+}
+
+private struct AnyEncodable: Encodable {
+    let wrapped: any Encodable
+    init(_ wrapped: any Encodable) { self.wrapped = wrapped }
+    func encode(to encoder: any Encoder) throws { try wrapped.encode(to: encoder) }
+}
+
+public extension Data {
+    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+}

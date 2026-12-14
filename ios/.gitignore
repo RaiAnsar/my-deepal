@@ -1,0 +1,12 @@
+# Secrets: service address and app token
+Config/Secrets.xcconfig
+
+# Xcode and SwiftPM build output
+build/
+.derived/
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+.DS_Store

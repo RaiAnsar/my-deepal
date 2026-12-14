@@ -1,0 +1,55 @@
+// HTTP front door. Everything except /v1/health needs the app token.
+
+import { Car } from './car.mjs';
+
+export { Car };
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+
+async function authorized(request, env) {
+  const header = request.headers.get('authorization') || '';
+  if (!env.APP_TOKEN || !header.startsWith('Bearer ')) return false;
+  const digest = value => crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  const [given, expected] = await Promise.all([digest(header.slice(7)), digest(env.APP_TOKEN)]);
+  return crypto.subtle.timingSafeEqual(given, expected);
+}
+
+const carOf = env => env.CAR.get(env.CAR.idFromName('main'), env.LOCATION_HINT ? { locationHint: env.LOCATION_HINT } : undefined);
+
+export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(carOf(env).watchdog());
+  },
+
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const route = `${request.method} ${url.pathname}`;
+    if (route === 'GET /v1/health') return json({ ok: true });
+    if (!env.APP_TOKEN) return json({ error: 'not_configured' }, 503);
+    if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
+
+    const car = carOf(env);
+    const body = request.method === 'GET' ? {} : await request.json().catch(() => ({}));
+    try {
+      switch (route) {
+        case 'GET /v1/state': return json(await car.getState());
+        case 'POST /v1/poll': await car.poll(); return json(await car.getState());
+        case 'POST /v1/command': return json(await car.command(body));
+        case 'POST /v1/devices': return json(await car.registerDevice(body));
+        case 'POST /v1/live-activity': return json(await car.setLiveActivity(body));
+        case 'GET /v1/events': return json(await car.getEvents(url.searchParams.get('limit')));
+        case 'GET /v1/functions': return json(await car.functions({ fresh: url.searchParams.has('fresh') }));
+        case 'GET /v1/history': return json(await car.getHistory(url.searchParams.get('limit')));
+        case 'GET /v1/settings': return json(await car.getSettings());
+        case 'PUT /v1/settings': return json(await car.putSettings(body));
+        case 'PUT /v1/pin': return json(await car.setPin(body.pin));
+        case 'PUT /v1/session': return json(await car.importSession(body));
+        case 'POST /v1/login/request': return json(await car.loginRequest(String(body.email || '')));
+        case 'POST /v1/login/verify': return json(await car.loginVerify(body.code));
+        default: return json({ error: 'not_found' }, 404);
+      }
+    } catch (err) {
+      return json({ error: 'failed', message: err.message }, 502);
+    }
+  },
+};

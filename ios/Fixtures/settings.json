@@ -1,0 +1,25 @@
+{
+  "alerts": {
+    "charge_complete": true,
+    "charge_interrupted": true,
+    "charge_started": true,
+    "left_unlocked": true,
+    "left_open": true,
+    "tire_pressure": true,
+    "warning_light": true,
+    "low_battery": true,
+    "low_fuel": true,
+    "key_battery": true,
+    "cabin_ready": true,
+    "connection_lost": true,
+    "command_failed": true
+  },
+  "fullPercent": 99,
+  "parkedGraceMin": 10,
+  "tireMinBar": 2.2,
+  "lowBatteryPercent": 20,
+  "lowFuelPercent": 15,
+  "heatC": 26,
+  "coolC": 20,
+  "climateMinutes": 30
+}

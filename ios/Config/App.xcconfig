@@ -1,0 +1,16 @@
+// Checked in. Defaults only; put your own values in Secrets.xcconfig (not checked in).
+
+// Bundle ids: $(BUNDLE_ID_PREFIX).mydeepal, $(BUNDLE_ID_PREFIX).mydeepal.widgets, app group group.$(BUNDLE_ID_PREFIX).mydeepal
+BUNDLE_ID_PREFIX = com.example
+
+// Apple Developer team id. Empty means unsigned or simulator-only builds.
+DEVELOPMENT_TEAM =
+
+// "development" for Xcode builds, "production" for TestFlight and App Store builds.
+APS_ENVIRONMENT = development
+
+// Filled in by Secrets.xcconfig.
+SERVICE_URL =
+APP_TOKEN =
+
+#include? "Secrets.xcconfig"

@@ -1,0 +1,114 @@
+{
+  "session": "ok",
+  "lastError": null,
+  "push": false,
+  "hasPin": false,
+  "vehicle": {
+    "name": "My Deepal S05",
+    "series": "S05",
+    "plate": "EV 0505",
+    "imageUrl": "https://example.invalid/car.png"
+  },
+  "capabilities": {
+    "climate": true,
+    "lock": true,
+    "windows": true,
+    "trunk": true,
+    "flashHorn": true,
+    "seatHeat": {
+      "driver": true,
+      "passenger": true
+    },
+    "seatVent": {
+      "driver": true,
+      "passenger": true
+    },
+    "steeringHeat": false,
+    "chargeLimit": false,
+    "fuel": true
+  },
+  "updatedAt": 1797112877,
+  "polledAt": 1797112875,
+  "awake": true,
+  "powerOn": false,
+  "odometerKm": 1055.9,
+  "battery": {
+    "percent": 68,
+    "rangeKm": 114,
+    "chargeState": "charging_ac",
+    "charging": true,
+    "plugged": true,
+    "currentA": 12.3,
+    "minutesToFull": 221
+  },
+  "fuel": {
+    "percent": 67,
+    "rangeKm": 598
+  },
+  "totalRangeKm": 712,
+  "locked": true,
+  "openings": {
+    "doors": {
+      "driver": false,
+      "passenger": false,
+      "rearLeft": false,
+      "rearRight": false
+    },
+    "windows": {
+      "frontLeft": false,
+      "frontRight": false,
+      "rearLeft": false,
+      "rearRight": false
+    },
+    "trunk": false,
+    "hood": false
+  },
+  "climate": {
+    "on": false,
+    "targetC": 28,
+    "insideC": 17,
+    "outsideC": null,
+    "humidityPercent": 48
+  },
+  "comfort": {
+    "seatHeat": {
+      "driver": 0,
+      "passenger": 0
+    },
+    "seatVent": {
+      "driver": 0,
+      "passenger": 0
+    },
+    "steeringWheelHeat": false
+  },
+  "tires": {
+    "frontLeft": {
+      "bar": 2.77,
+      "alarm": false
+    },
+    "frontRight": {
+      "bar": 2.79,
+      "alarm": false
+    },
+    "rearLeft": {
+      "bar": 2.87,
+      "alarm": false
+    },
+    "rearRight": {
+      "bar": 2.72,
+      "alarm": false
+    }
+  },
+  "warnings": {
+    "battery12v": null,
+    "tpms": null,
+    "abs": null,
+    "brakeFluid": null,
+    "brake": null,
+    "eps": null,
+    "powerLimit": null,
+    "powerSystem": null,
+    "tractionBatteryLow": null
+  },
+  "keyBatteryLow": false
+}

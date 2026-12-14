@@ -1,0 +1,15 @@
+{
+  "name": "my-deepal-service",
+  "private": true,
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Self-hosted Cloudflare Worker + Durable Object companion service for My Deepal: holds the Changan session, polls vehicle telemetry, sends APNs push notifications and Live Activities, and relays signed commands.",
+  "scripts": {
+    "test": "node --test test/",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

@@ -1,0 +1,41 @@
+# OS & editor junk
+.DS_Store
+*.swp
+*~
+
+# Local secrets & private deployment configuration (never commit)
+ios/Config/Secrets.xcconfig
+service/wrangler.jsonc
+service/.prod-token
+service/.prod-url
+service/.dev-session.json
+service/.dev-log.jsonl
+service/.dev.vars
+service/.wrangler/
+service/scripts/
+*.p8
+*.pem
+*.p12
+*.mobileprovision
+
+# Dependencies & build output
+node_modules/
+ios/.derived/
+ios/build/
+ios/DerivedData/
+ios/Packages/DeepalKit/.build/
+ios/Packages/DeepalKit/.swiftpm/
+xcuserdata/
+*.xcuserstate
+
+# Personal / exploratory / reference workspace files
+cloud-spike/
+vendor/
+probe.sh
+CLAUDE.md
+PLAN.md
+TODO.md
+PRODUCT.md
+.impeccable/
+service/.impeccable/
+ios/Fixtures/main.png
