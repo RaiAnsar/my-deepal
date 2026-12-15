@@ -42,3 +42,7 @@ ios/Fixtures/main.png
 
 # OBD voltage log
 obd/*.log
+
+# Private, read-only head-unit snapshots
+/dumps/
+/adb/__pycache__/
