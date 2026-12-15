@@ -39,3 +39,6 @@ PRODUCT.md
 .impeccable/
 service/.impeccable/
 ios/Fixtures/main.png
+
+# OBD voltage log
+obd/*.log

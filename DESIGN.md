@@ -8,6 +8,8 @@ Native SwiftUI design system for the **My Deepal** iPhone app (`ios/MyDeepal/`) 
 - **50/50 Split Hero:** Dual-powertrain energy levels (left 50%) paired at matched height beside a vertically oriented nose-up Deepal S05 with 4-corner PSI callouts and a tactile roof lock control (right 50%). Falls back to a vertical stack at accessibility Dynamic Type sizes (`dynamicTypeSize.isAccessibilitySize`).
 - **Consistent Native Controls:** 100% native iOS 26 controls, Liquid Glass navigation chrome and toast capsules, and uniform native automotive SF Symbols (no custom wireframe canvases or redundant section subtitles).
 
+- **Two Sections on the Tab Bar:** `Car` (cloud state and controls) and `Diagnostics` (OBD dongle: 12 V battery, fault codes, range extender, drive log). Diagnostics uses the same cards, caption-weight card titles (`CardTitle`) and label-over-value readings (`Reading`) in two- and three-column rows split by hairlines; warning and alarm tints appear only on a low battery or a stored fault code.
+
 ## Color Tokens (`Assets.xcassets` + `Theme.swift`)
 
 | Token | Light | Dark | Role |

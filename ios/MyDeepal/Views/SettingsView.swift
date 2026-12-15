@@ -47,6 +47,7 @@ struct SettingsView: View {
                 pinSection
                 accountSection
                 serviceSection
+                obdSection
                 Section {
                     LabeledContent("Notifications", value: notificationStatus)
                     if let push = model.state?.push {
@@ -75,7 +76,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence.")
+                    Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence. Fault code descriptions come from dtc-database by Wal33D, also under the MIT licence.")
                 }
                 .listRowBackground(Theme.surface)
             }
@@ -250,6 +251,21 @@ struct SettingsView: View {
 
     /// Changan's app offers a charge limit only where the car's function list has it. The command exists either
     /// way, so it can be tried; the car's own charging screen is the proof, because the limit cannot be read back.
+    private var obdSection: some View {
+        let diagnostics = AppServices.shared.diagnostics
+        return Section {
+            LabeledContent("Dongle", value: diagnostics.isSetUp ? "Set up" : "None yet")
+            if diagnostics.isSetUp {
+                Button("Forget dongle", role: .destructive) { diagnostics.forgetDongle() }
+            }
+        } header: {
+            Text("OBD dongle")
+        } footer: {
+            Text("Forgetting it clears the saved fault codes and resting voltage. The Diagnostics tab then asks for a dongle again.")
+        }
+        .listRowBackground(Theme.surface)
+    }
+
     private var chargeLimitSection: some View {
         let listed = model.state?.supports(.chargeLimit) == true
         return Section {

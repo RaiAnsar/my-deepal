@@ -58,6 +58,8 @@ targets:
           - UIInterfaceOrientationPortrait
         UIBackgroundModes:
           - remote-notification
+          - bluetooth-central
+        NSBluetoothAlwaysUsageDescription: My Deepal reads the 12 V battery, fault codes and engine data from your OBD dongle over Bluetooth.
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         ServiceURL: $(SERVICE_URL)

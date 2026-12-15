@@ -17,6 +17,7 @@ An open-source, self-hosted native iOS companion app, WidgetKit/Live Activity su
 - **Home Screen, Lock Screen & Mac Desktop Widgets** — Small Home Screen widget (automatically available on macOS via iPhone Continuity Widgets), Lock Screen circular/rectangular/inline widgets, and a **Charging Live Activity** with Dynamic Island progress.
 - **Siri & Shortcuts** — Built-in App Intents for heating/cooling the cabin, locking/unlocking, closing windows, checking battery/lock status, and finding your car.
 - **Proactive Push Alerts** — Self-hosted Cloudflare Durable Object monitors the car and sends APNs alerts for charging started/completed/interrupted, left unlocked/open past grace period, low tire pressure, warning lights, low battery/fuel, low key-fob battery, and cabin ready.
+- **OBD Diagnostics Tab** — With a Bluetooth LE ELM327 dongle in the OBD port: live 12 V battery voltage (and the last resting reading), fault codes with plain-language meanings, range-extender engine speed, power, load and coolant, and per-drive distance, estimated petrol use and km/L. Read-only by design: the app can send dongle settings, OBD service 01 reads and the three code-reading services, nothing else, and it stops reading once the car has stood still for 3 minutes.
 - **Sleep-Safe Polling** — Normal background reads never wake a sleeping car; manual wake is rate-limited to once every 5 minutes.
 - **Adaptive Light & Dark Mode** — Follows iPhone appearance by default (`Match iPhone`), with explicit `Light` and `Dark` overrides in Settings and full Dynamic Type / VoiceOver support.
 
@@ -154,6 +155,7 @@ cd ios/Packages/DeepalKit && swift test
 **My Deepal** is an independent, unofficial open-source project. It is not made, endorsed, or supported by Deepal or Changan. Use at your own risk.
 
 - The Changan/Deepal REST & MQTT protocol implementation (`service/src/deepal/`) and the overhead S05 vehicle graphic (`CarTop`) are derived from [homey-deepal](https://github.com/hrkvalvik/homey-deepal) by **hrkvalvik**, built on [ha-deepal-alternative](https://github.com/Sunek0/ha-deepal-alternative) by **Sunek0** and contributors — both under the MIT License.
+- Generic fault code descriptions (`ios/MyDeepal/Resources/TroubleCodes.json`) come from [dtc-database](https://github.com/Wal33D/dtc-database) by **Wal33D**, under the MIT License (notice in `TroubleCodes-LICENSE.txt`).
 
 ## License
 

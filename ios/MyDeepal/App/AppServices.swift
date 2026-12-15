@@ -7,6 +7,7 @@ final class AppServices {
     static let shared = AppServices()
 
     let model = CarModel()
+    let diagnostics = DiagnosticsModel.make()
     let registrar = DeviceRegistrar()
     let push = PushCoordinator()
     let liveActivities = LiveActivityCoordinator()
