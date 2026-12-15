@@ -70,8 +70,10 @@ struct MainView: View {
                         .accessibilityHint("Reads the car now. Allowed once every 5 minutes.")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                if !model.isSample {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                    }
                 }
             }
         }
@@ -99,7 +101,7 @@ struct MainView: View {
         } message: { c in
             Text(c.message)
         }
-        .alert("Control PIN needed", isPresented: $model.pinPrompt) {
+        .alert("Control PIN needed", isPresented: model.isSample ? .constant(false) : $model.pinPrompt) {
             Button("Open Settings") { showSettings = true }
             Button("Not now", role: .cancel) {}
         } message: {

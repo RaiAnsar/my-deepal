@@ -1,6 +1,6 @@
 # My Deepal
 
-A self-hosted companion for **Deepal / Changan** vehicles. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android and Safari users can try the mobile dashboard. The reference vehicle is a Deepal S05 REEV in Pakistan.
+An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region, enter your email and confirm your code. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android and Safari users can try the mobile dashboard. The reference vehicle is a Deepal S05 REEV in Pakistan.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="iPhone dashboard with Start and Stop controls" width="260" />
@@ -20,7 +20,7 @@ See the [Android and iPhone community beta guide](docs/COMMUNITY.md) for APK acc
 - **Charging** — Open **Energy → Charging** to view the reported limit and charging window. Controls depend on the vehicle and gateway. Check the next report after changing a setting.
 - **Home Screen, Lock Screen & Mac Desktop Widgets** — Small Home Screen widget (automatically available on macOS via iPhone Continuity Widgets), Lock Screen circular/rectangular/inline widgets, and a **Charging Live Activity** with Dynamic Island progress.
 - **Siri & Shortcuts** — Built-in App Intents for heating/cooling the cabin, locking/unlocking, closing windows, checking battery/lock status, and finding your car.
-- **Proactive Push Alerts** — Self-hosted Cloudflare Durable Object monitors the car and sends APNs alerts for charging started/completed/interrupted, left unlocked/open past grace period, low tire pressure, warning lights, low battery/fuel, low key-fob battery, and cabin ready.
+- **Proactive Push Alerts** — A Cloudflare Durable Object for each owner monitors the car and sends APNs alerts for charging started/completed/interrupted, left unlocked/open past grace period, low tire pressure, warning lights, low battery/fuel, low key-fob battery, and cabin ready.
 - **OBD Diagnostics Tab** — With a Bluetooth LE ELM327 dongle in the OBD port: live 12 V battery voltage (and the last resting reading), fault codes with plain-language meanings, range-extender engine speed, power, load and coolant, and per-drive distance, estimated petrol use and km/L. Read-only by design: the app can send dongle settings, OBD service 01 reads and the three code-reading services, nothing else, and it stops reading once the car has stood still for 3 minutes.
 - **Sleep-Safe Polling** — Normal background reads never wake a sleeping car; manual wake is rate-limited to once every 5 minutes.
 - **Adaptive Light & Dark Mode** — Follows iPhone appearance by default (`Match iPhone`), with explicit `Light` and `Dark` overrides in Settings and full Dynamic Type / VoiceOver support.
@@ -67,6 +67,10 @@ Changan accounts allow **one active session at a time** — tokens expire hourly
 └── DESIGN.md               # iOS design system tokens & asset provenance
 ```
 
+## Hosted beta
+
+The public Android app, Safari dashboard and native iOS Release build share one service with separate account storage. Each verified account can link one vehicle. The service accepts only the latest sign-in. Read the [community guide](docs/COMMUNITY.md) for privacy, deletion and supported controls. Control PINs and PIN-based commands are available only in private installations.
+
 ## Quick Start (Self-Hosting)
 
 ### Prerequisites
@@ -108,6 +112,8 @@ npx wrangler secret put APNS_TEAM_ID     # 10-character Apple Team ID
 npx wrangler secret put APNS_TOPIC       # Your bundle ID, e.g. com.yourname.mydeepal
 ```
 
+For separate development and production keys, use the production topic key above and add `APNS_SANDBOX_KEY` and `APNS_SANDBOX_KEY_ID` for development. TestFlight uses production.
+
 ### 2. Build the iOS App (`ios/`)
 
 ```bash
@@ -131,7 +137,7 @@ xcodegen generate
 open MyDeepal.xcodeproj
 ```
 
-Select your iPhone as the destination in Xcode and run (`⌘R`).
+Select your iPhone as the destination in Xcode and run the **Debug** configuration (`⌘R`). The **Release** configuration uses `Config/Distribution.xcconfig` for the public hosted beta and ignores private overrides and build tokens.
 
 > **Offline UI Preview (No Car Required):** In Xcode, edit the `MyDeepal` scheme and add `-fixture` to *Arguments Passed On Launch* to run the full UI offline with sample vehicle data. Optional variants: `-fixtureVariant parked`, `-fixtureVariant alarm`, `-fixtureVariant stale`.
 

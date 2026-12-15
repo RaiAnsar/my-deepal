@@ -8,7 +8,7 @@ struct MyDeepalApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: AppServices.shared.model, diagnostics: AppServices.shared.diagnostics)
+            RootView(model: AppServices.shared.model)
         }
     }
 }

@@ -30,7 +30,7 @@ struct ChargingView: View {
                 if busy { ProgressView("Waiting for the car…") }
                 if listed { limitControls }
                 schedule
-                if !listed {
+                if !listed && !ConfigStore.isCommunity {
                     DisclosureGroup("Experimental charge limit") { limitContent.padding(.top, 10) }
                         .font(.headline).card()
                 }

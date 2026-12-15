@@ -6,11 +6,20 @@ struct RootView: View {
     enum Section: Hashable { case car, energy, diagnostics }
 
     @Bindable var model: CarModel
-    @Bindable var diagnostics: DiagnosticsModel
+    private var diagnostics: DiagnosticsModel { model.diagnostics }
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = RootView.firstSection
 
     var body: some View {
+        if ConfigStore.isCommunity && !model.isConfigured {
+            SignInView(model: model, onboarding: true).appAppearance()
+                .onAppear { selection = .car }
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $selection) {
             Tab("Car", systemImage: "car.side.fill", value: Section.car) {
                 MainView(model: model) { selection = .energy }

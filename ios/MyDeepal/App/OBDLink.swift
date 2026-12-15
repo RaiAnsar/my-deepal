@@ -21,7 +21,11 @@ protocol ELMLink: AnyObject {
 /// An ELM327 dongle over Bluetooth LE: service FFF0, one characteristic to write to and one that notifies.
 @MainActor
 final class BLELink: NSObject, ELMLink {
-    private static let savedKey = "obd.dongle"
+    private let savedKey: String
+    init(prefix: String = "") {
+        savedKey = prefix + "obd.dongle"
+        super.init()
+    }
     private let service = CBUUID(string: "FFF0")
 
     private var central: CBCentralManager?
@@ -80,7 +84,7 @@ final class BLELink: NSObject, ELMLink {
 
     func forget() {
         close()
-        UserDefaults.standard.removeObject(forKey: Self.savedKey)
+        UserDefaults.standard.removeObject(forKey: savedKey)
     }
 
     // MARK: Steps of opening
@@ -98,7 +102,7 @@ final class BLELink: NSObject, ELMLink {
 
     private func search() {
         guard let central else { return }
-        let saved = UserDefaults.standard.string(forKey: Self.savedKey).flatMap(UUID.init(uuidString:))
+        let saved = UserDefaults.standard.string(forKey: savedKey).flatMap(UUID.init(uuidString:))
         if let saved, let known = central.retrievePeripherals(withIdentifiers: [saved]).first {
             connect(known)
         } else {
@@ -190,7 +194,7 @@ extension BLELink: @preconcurrency CBPeripheralDelegate {
             finishOpen(.failure(LinkError.notFound))
             return
         }
-        UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Self.savedKey)
+        UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: savedKey)
         finishOpen(.success(()))
     }
 

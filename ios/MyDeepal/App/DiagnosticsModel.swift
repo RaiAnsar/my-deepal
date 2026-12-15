@@ -66,11 +66,13 @@ final class DiagnosticsModel {
         return TroubleCodeCatalog(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data())
     }()
 
-    private enum Keys {
-        static let enabled = "obd.enabled"
-        static let resting = "obd.resting"
-        static let codes = "obd.codes"
-        static let log = "obd.log"
+    private let keys: Keys
+    private struct Keys {
+        let prefix: String
+        var enabled: String { prefix + "obd.enabled" }
+        var resting: String { prefix + "obd.resting" }
+        var codes: String { prefix + "obd.codes" }
+        var log: String { prefix + "obd.log" }
     }
 
     private struct SavedCodes: Codable {
@@ -82,13 +84,15 @@ final class DiagnosticsModel {
     private static let fast: [OBDPID] = [.engineSpeed, .roadSpeed, .absoluteLoad, .commandedLambda, .torque, .engineLoad, .pedal]
     private static let slow: [OBDPID] = [.coolant, .moduleVoltage, .monitorStatus, .fuelLevel, .driveBattery, .outsideAir, .intakeAir]
 
-    init(link: any ELMLink, defaults: UserDefaults = .standard) {
+    init(link: any ELMLink, defaults: UserDefaults = .standard, prefix: String = "") {
+        let keys = Keys(prefix: prefix)
+        self.keys = keys
         self.link = link
         self.defaults = defaults
-        phase = defaults.bool(forKey: Keys.enabled) ? .idle : .setup
-        resting = Self.load(Resting.self, Keys.resting, defaults)
-        log = Self.load(FuelLog.self, Keys.log, defaults) ?? FuelLog()
-        if let saved = Self.load(SavedCodes.self, Keys.codes, defaults) {
+        phase = defaults.bool(forKey: keys.enabled) ? .idle : .setup
+        resting = Self.load(Resting.self, keys.resting, defaults)
+        log = Self.load(FuelLog.self, keys.log, defaults) ?? FuelLog()
+        if let saved = Self.load(SavedCodes.self, keys.codes, defaults) {
             codes = saved.codes
             codesCheckedAt = saved.at
         }
@@ -102,7 +106,7 @@ final class DiagnosticsModel {
             UserDefaults().removePersistentDomain(forName: name)
             let store = UserDefaults(suiteName: name) ?? .standard
             let link = FixtureLink()
-            if link.scenario != "setup" { store.set(true, forKey: Keys.enabled) }
+            if link.scenario != "setup" { store.set(true, forKey: Keys(prefix: "").enabled) }
             let model = DiagnosticsModel(link: link, defaults: store)
             if link.scenario != "setup" {
                 let engineOn = link.scenario != "electric"
@@ -114,7 +118,8 @@ final class DiagnosticsModel {
             return model
         }
         #endif
-        return DiagnosticsModel(link: BLELink())
+        let prefix = ConfigStore.isCommunity ? "hosted." + (ConfigStore.shared.config?.localScope ?? "none") + "." : ""
+        return DiagnosticsModel(link: BLELink(prefix: prefix), prefix: prefix)
     }
 
     var isSetUp: Bool { phase != .setup }
@@ -125,7 +130,7 @@ final class DiagnosticsModel {
     // MARK: What the screen asks for
 
     func connectFirstTime() {
-        defaults.set(true, forKey: Keys.enabled)
+        defaults.set(true, forKey: keys.enabled)
         start()
     }
 
@@ -174,10 +179,18 @@ final class DiagnosticsModel {
         save()
     }
 
+    func clearOwner() {
+        setVisible(false)
+        forgetDongle()
+        trip = TripMeter()
+        log = FuelLog()
+        defaults.removeObject(forKey: keys.log)
+    }
+
     func forgetDongle() {
         stop()
         link.forget()
-        for key in [Keys.enabled, Keys.resting, Keys.codes] { defaults.removeObject(forKey: key) }
+        for key in [keys.enabled, keys.resting, keys.codes] { defaults.removeObject(forKey: key) }
         resting = nil
         codes = []
         codesCheckedAt = nil
@@ -354,9 +367,9 @@ final class DiagnosticsModel {
 
     private func save() {
         lastSaved = Date()
-        Self.store(resting, Keys.resting, defaults)
-        Self.store(log, Keys.log, defaults)
-        Self.store(codesCheckedAt.map { SavedCodes(codes: codes, at: $0) }, Keys.codes, defaults)
+        Self.store(resting, keys.resting, defaults)
+        Self.store(log, keys.log, defaults)
+        Self.store(codesCheckedAt.map { SavedCodes(codes: codes, at: $0) }, keys.codes, defaults)
     }
 
     private static func load<T: Decodable>(_ type: T.Type, _ key: String, _ defaults: UserDefaults) -> T? {

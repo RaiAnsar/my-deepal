@@ -16,7 +16,7 @@
 <body>
 <main>
 <header><img src="/icon.png" width="36" height="36" alt=""><strong>My Deepal</strong><button id="exit" class="link" hidden>Disconnect</button></header>
-<section id="pair">
+<section id="pair" hidden>
   <div class="intro"><img src="/car.png" width="102" alt=""><small>Owner access</small><h1>Connect<br>your car</h1><p id="host"></p></div>
   <form id="tokenForm">
     <label>Private service token<input type="password" id="token" required autocomplete="current-password" placeholder="Paste your app token"></label>
@@ -26,18 +26,20 @@
   <button class="link" id="demo">Explore a sample car</button>
 </section>
 <section hidden id="account">
-  <h1>Pair your account</h1>
+  <div class="intro" id="welcome" hidden><img src="/car.png" width="102" alt=""><small>Owner access</small><h1>Sign in to<br>your car</h1><button class="link" id="sample">Explore a sample car</button></div>
+  <h1 id="pairTitle">Pair your account</h1>
   <p>New owner? Register and link one car in the official app first. Signing in here can sign that app out.</p>
   <form id="login">
-    <label>Account gateway<select id="gateway">
+    <label>Account region<select id="gateway">
       <option value="release_ase">Asia · Singapore (Pakistan)</option>
       <option value="release_ase_connect">Asia · Changan Connect</option>
       <option value="release_eu">Europe</option>
       <option value="release_znm">Latin America</option>
     </select></label>
-    <label>Sales country<input id="country" placeholder="PK" maxlength="2" pattern="[A-Za-z]{2}" required autocapitalize="characters"></label>
-    <p>Enter the two-letter code where the car account was registered, such as PK, MX or GB. Paired services keep their original region.</p>
+    <label>Country code<input id="country" placeholder="PK" maxlength="2" pattern="[A-Za-z]{2}" required autocapitalize="characters"></label>
+    <p>Enter the two-letter code where the car account was registered, such as PK, MX or GB.</p>
     <label>Changan email<input type="email" autocomplete="email" id="email" required></label>
+    <label class="consent" id="privacy" hidden><input type="checkbox" id="consent">I agree to Acefina using my Changan session to read my car and send requested controls. The service keeps the session, car reports and alerts for up to 30 days after sign-in. Signing out deletes them. Only the latest sign-in stays active.</label>
     <button class="primary">Send email code</button>
   </form>
   <form id="verify" hidden>

@@ -10,6 +10,7 @@ actor DeviceRegistrar {
     private var deviceToken: String?
     private var startToken: String?
     private var lastSent: String?
+    private var sentConfig: ServiceConfig?
 
     func setDeviceToken(_ token: String) async {
         deviceToken = token
@@ -24,16 +25,21 @@ actor DeviceRegistrar {
     /// The service address or token changed; send everything again.
     func invalidate() async {
         lastSent = nil
+        sentConfig = nil
         await flush()
     }
 
     private func flush() async {
         guard let deviceToken, let api = AppEnvironment.makeAPI() else { return }
+        let config = AppEnvironment.store.config
         let key = "\(deviceToken)|\(startToken ?? "")"
-        guard key != lastSent else { return }
+        guard key != lastSent || sentConfig != config else { return }
         do {
             try await api.registerDevice(token: deviceToken, environment: AppEnvironment.apsEnvironment, liveActivityStartToken: startToken)
-            lastSent = key
+            if config == AppEnvironment.store.config {
+                lastSent = key
+                sentConfig = config
+            }
         } catch {
             lastSent = nil
         }
@@ -99,9 +105,10 @@ final class LiveActivityCoordinator {
     private func observe(_ activity: Activity<ChargingAttributes>) {
         guard observed.insert(activity.id).inserted else { return }
         let id = activity.id
+        let config = AppEnvironment.store.config
         Task {
             for await data in activity.pushTokenUpdates {
-                guard let api = AppEnvironment.makeAPI() else { continue }
+                guard config == AppEnvironment.store.config, let api = AppEnvironment.makeAPI() else { continue }
                 try? await api.registerLiveActivity(token: data.hexString, environment: AppEnvironment.apsEnvironment)
             }
         }

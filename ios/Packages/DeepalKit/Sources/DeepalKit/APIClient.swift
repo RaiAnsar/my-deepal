@@ -38,8 +38,11 @@ extension APIError: LocalizedError {
 }
 
 public struct ServiceConfig: Sendable, Equatable {
+    public static let communityURL = URL(string: "https://deepal.raiansar.workers.dev/community")!
+    public static let onboarding = ServiceConfig(baseURL: communityURL, token: "")
     public var baseURL: URL
     public var token: String
+    public var localScope: String?
 
     public init(baseURL: URL, token: String) {
         self.baseURL = baseURL
@@ -55,6 +58,30 @@ public struct APIClient: Sendable {
     public init(config: ServiceConfig, session: URLSession = .shared) {
         self.config = config
         self.session = session
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    public struct SignIn: Decodable, Sendable {
+        public let state: ServiceState
+        public let access: String
+        public let localScope: String
+    }
+
+    public func signIn(code: String, challenge: String) async throws -> SignIn {
+        struct Verification: Encodable { let code: String; let challenge: String }
+        return try await send("POST", "v1/login/verify", body: Verification(code: code, challenge: challenge),
+                              timeout: 70, rejectsErrorBody: true)
+    }
+
+    public func signOut() async throws {
+        let ack: Ack = try await send("POST", "v1/logout", body: [String: String](), timeout: 90, rejectsErrorBody: true)
+        guard ack.ok == true else { throw APIError.decoding }
     }
 
     // MARK: Endpoints
@@ -149,7 +176,12 @@ public struct APIClient: Sendable {
         guard let url = components?.url else { throw APIError.notConfigured }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
-        request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        if config.baseURL == ServiceConfig.communityURL {
+            request.setValue("ios", forHTTPHeaderField: "X-My-Deepal-Client")
+            request.httpShouldHandleCookies = false
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+        }
+        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -166,7 +198,7 @@ public struct APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: config.baseURL == ServiceConfig.communityURL ? NoRedirect() : nil)
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch let error as URLError {

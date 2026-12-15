@@ -3,6 +3,8 @@ import Foundation
 import Observation
 import SwiftUI
 import WidgetKit
+import ActivityKit
+import UserNotifications
 
 /// Everything the main screen shows and does. One instance, owned by AppServices.
 @MainActor
@@ -22,6 +24,7 @@ final class CarModel {
     private(set) var isConfigured = false
 
     let energy = EnergyModel()
+    private(set) var diagnostics = DiagnosticsModel.make()
 
     // Alerts and settings
     private(set) var events: [ServiceEvent] = []
@@ -63,6 +66,16 @@ final class CarModel {
 
     var vehicleName: String { state?.vehicle?.name ?? "My Deepal" }
 
+    private(set) var isSample = false
+    private var generation = UUID()
+
+    func explore() {
+        isSample = true
+        api = FixtureAPI()
+        isConfigured = true
+        energy.configure(api: api, config: nil)
+    }
+
     // MARK: Setup
 
     func configure() {
@@ -99,12 +112,13 @@ final class CarModel {
             return
         }
         guard !isLoading else { return }
+        let id = generation
         isLoading = true
-        defer { isLoading = false }
+        defer { if id == generation { isLoading = false } }
         do {
             let config = store.config
             let fresh = try await api.state()
-            guard config == store.config else { return }
+            guard id == generation, config == store.config else { return }
             loadError = nil
             loadErrorIsAuth = false
             apply(fresh)
@@ -118,6 +132,11 @@ final class CarModel {
         } catch is CancellationError {
             // A newer refresh replaced this one.
         } catch {
+            guard id == generation else { return }
+            if ConfigStore.isCommunity && !isSample && (error as? APIError) == .unauthorized {
+                await clearOwner()
+                return
+            }
             loadError = Self.words(error)
             loadErrorIsAuth = (error as? APIError) == .unauthorized || (error as? APIError) == .notConfigured
         }
@@ -131,7 +150,10 @@ final class CarModel {
 
     private func loadEvents(_ api: any ServiceAPI) async {
         do {
-            events = try await api.events(limit: 20)
+            let id = generation
+            let results = try await api.events(limit: 20)
+            guard id == generation else { return }
+            events = results
             eventsFailed = false
         } catch is CancellationError {
         } catch {
@@ -147,10 +169,12 @@ final class CarModel {
     func loadSettings(_ api: (any ServiceAPI)? = nil) async {
         guard let api = api ?? self.api else { return }
         do {
+            let id = generation
             let s = try await api.settings()
+            guard id == generation else { return }
             settings = s
             settingsFailed = false
-            store.savePresets(from: s)
+            if !isSample { store.savePresets(from: s) }
         } catch is CancellationError {
         } catch {
             settingsFailed = true
@@ -179,11 +203,11 @@ final class CarModel {
             climateRefresh?.cancel()
         }
         syncTarget(from: fresh)
-        if !AppEnvironment.isFixtureMode, let data = try? JSONEncoder().encode(fresh) {
+        if !isSample, !AppEnvironment.isFixtureMode, let data = try? JSONEncoder().encode(fresh) {
             store.saveState(json: data)
             WidgetCenter.shared.reloadAllTimelines()
         }
-        energy.observe(fresh)
+        if !isSample { energy.observe(fresh) }
         onStateApplied?(fresh, settings)
     }
 
@@ -329,7 +353,7 @@ final class CarModel {
         guard var s = settings else { return }
         s.apply(patch)
         settings = s
-        store.savePresets(from: s)
+        if !isSample { store.savePresets(from: s) }
         pendingPatch = (pendingPatch ?? SettingsPatch()).merged(with: patch)
         settingsTask?.cancel()
         settingsTask = Task { [weak self] in
@@ -343,7 +367,9 @@ final class CarModel {
         guard let api, let patch = pendingPatch else { return }
         pendingPatch = nil
         do {
+            let id = generation
             let saved = try await api.updateSettings(patch)
+            guard id == generation else { return }
             if pendingPatch == nil { settings = saved }
             store.savePresets(from: saved)
         } catch is CancellationError {
@@ -363,11 +389,78 @@ final class CarModel {
     // MARK: Sign-in
 
     func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
+        if ConfigStore.isCommunity {
+            return try await APIClient(config: .onboarding).requestLoginCode(email: email, region: region)
+        }
         guard let api else { throw APIError.notConfigured }
         return try await api.requestLoginCode(email: email, region: region)
     }
 
+    private func clearOwner(deleteLocal: Bool = false) async {
+        generation = UUID()
+        followUpTask?.cancel()
+        climateRefresh?.cancel()
+        settingsTask?.cancel()
+        toastTask?.cancel()
+        pendingPatch = nil
+        settings = nil
+        events = []
+        state = nil
+        toast = nil
+        climateRequest = nil
+        climateIssue = nil
+        targetC = 24
+        targetEdited = false
+        stopQueued = false
+        optimistic = [:]
+        busy = []
+        isLoading = false
+        didFirstSuccess = false
+        loadError = nil
+        focusAlerts = false
+        store.clearAccess()
+        api = nil
+        // Expiry and grant rotation sign out the UI but preserve local history.
+        // Only the explicit deletion action removes this owner's files and pairing.
+        if deleteLocal {
+            energy.clearCommunityLog()
+            diagnostics.clearOwner()
+        } else {
+            energy.configure(api: nil, config: nil)
+            diagnostics.stop()
+        }
+        diagnostics = DiagnosticsModel.make()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        WidgetCenter.shared.reloadAllTimelines()
+        isConfigured = false
+        for activity in Activity<ChargingAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    func signOut() async throws {
+        guard ConfigStore.isCommunity, !isSample, let config = store.config else { throw APIError.notConfigured }
+        do { try await APIClient(config: config).signOut() }
+        catch APIError.unauthorized { /* The service already revoked this grant. */ }
+        if config == store.config { await clearOwner(deleteLocal: true) }
+    }
+
     func verifyLogin(code: String, challenge: String?) async throws {
+        if ConfigStore.isCommunity, let challenge {
+            let result = try await APIClient(config: .onboarding).signIn(code: code, challenge: challenge)
+            if store.config != nil { await clearOwner() }
+            do { try store.storeAccess(result.access, localScope: result.localScope) }
+            catch {
+                try? await APIClient(config: ServiceConfig(baseURL: ServiceConfig.communityURL, token: result.access)).signOut()
+                throw error
+            }
+            diagnostics = DiagnosticsModel.make()
+            configure()
+            onConfigChanged?()
+            apply(result.state)
+            await load()
+            return
+        }
         guard let api else { throw APIError.notConfigured }
         let fresh = try await api.verifyLogin(code: code, challenge: challenge)
         apply(fresh)

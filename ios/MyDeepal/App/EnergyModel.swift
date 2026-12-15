@@ -11,6 +11,7 @@ final class EnergyModel {
     private(set) var error: String?
     private(set) var storageError: String?
     private var file: URL?
+    private var unreadable = false
     private var lastFetch: Date?
     private var request: UUID?
     @ObservationIgnored private var api: (any ServiceAPI)?
@@ -28,11 +29,14 @@ final class EnergyModel {
         // Each service owns one vehicle. Replacing its access token must keep the same log.
         let url = config.map {
             let service = $0.baseURL.standardized.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let hash = SHA256.hash(data: Data(service.utf8))
-            return URL.applicationSupportDirectory.appending(path: "energy-" + Data(hash).hexString + ".json")
+            let owner = $0.localScope ?? ""
+            let hash = SHA256.hash(data: Data((service + owner).utf8))
+            let prefix = $0.localScope == nil ? "energy-" : "hosted-energy-"
+            return URL.applicationSupportDirectory.appending(path: prefix + Data(hash).hexString + ".json")
         }
         guard url != file else { return }
         file = url
+        unreadable = false
         request = nil
         loading = false
         lastFetch = nil
@@ -47,8 +51,18 @@ final class EnergyModel {
             visits = log.visits
         } catch {
             storageError = "Couldn’t read the saved energy log. The original file is unchanged."
-            self.file = nil
+            unreadable = true // Keep the file for recovery or explicit deletion.
         }
+    }
+
+    func clearCommunityLog() {
+        if let file { try? FileManager.default.removeItem(at: file) }
+        configure(api: nil, config: nil)
+        unreadable = false
+        request = nil
+        visits = []
+        log = EnergyLog()
+        storageError = nil
     }
 
     func observe(_ state: ServiceState) {
@@ -99,7 +113,7 @@ final class EnergyModel {
     }
 
     private func save() {
-        guard let file else { return }
+        guard let file, !unreadable else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(log).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -107,5 +121,36 @@ final class EnergyModel {
         } catch {
             storageError = "Couldn’t save your energy log on this iPhone."
         }
+    }
+}
+
+
+/// Even after an expired grant, the owner can remove records from earlier
+/// sign-ins on this device. Private builds use a separate file and key prefix.
+@MainActor
+enum EarlierSignIns {
+    private static func files() throws -> [URL] {
+        let directory = URL.applicationSupportDirectory
+        let urls: [URL]
+        do { urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+        return urls.filter { $0.lastPathComponent.range(of: #"^hosted-energy-[0-9a-f]{64}\.json$"#, options: .regularExpression) != nil }
+    }
+
+    private static var keys: [String] {
+        UserDefaults.standard.dictionaryRepresentation().keys.filter {
+            $0.range(of: #"^hosted\.[0-9a-f]{64}\.obd\."#, options: .regularExpression) != nil
+        }
+    }
+
+    static var hasRecords: Bool {
+        guard ConfigStore.isCommunity, ConfigStore.shared.config == nil else { return false }
+        return !keys.isEmpty || (try? files().isEmpty) != true
+    }
+
+    static func remove() throws {
+        guard ConfigStore.isCommunity, ConfigStore.shared.config == nil else { return }
+        for file in try files() { try FileManager.default.removeItem(at: file) }
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
     }
 }

@@ -5,7 +5,7 @@ const HOSTS = {
   development: 'https://api.sandbox.push.apple.com',
 };
 const TOKEN_LIFETIME_S = 50 * 60;
-let cached = null;
+const cache = new Map();
 
 const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -13,15 +13,22 @@ const pemBody = pem => Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').
 
 export const apnsConfigured = env => Boolean(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_TOPIC);
 
+export function pushConfig(env, environment) {
+  if (environment !== 'development' || !env.APNS_SANDBOX_KEY) return env;
+  return { ...env, APNS_KEY:env.APNS_SANDBOX_KEY, APNS_KEY_ID:env.APNS_SANDBOX_KEY_ID };
+}
+
 async function providerToken(env) {
+  const cached = cache.get(env.APNS_KEY_ID);
   const now = Math.floor(Date.now() / 1000);
   if (cached && cached.keyId === env.APNS_KEY_ID && now - cached.issuedAt < TOKEN_LIFETIME_S) return cached.token;
   const key = await crypto.subtle.importKey('pkcs8', pemBody(env.APNS_KEY), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const part = value => base64url(encoder.encode(JSON.stringify(value)));
   const unsigned = `${part({ alg: 'ES256', kid: env.APNS_KEY_ID })}.${part({ iss: env.APNS_TEAM_ID, iat: now })}`;
   const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, encoder.encode(unsigned));
-  cached = { keyId: env.APNS_KEY_ID, issuedAt: now, token: `${unsigned}.${base64url(signature)}` };
-  return cached.token;
+  const token = `${unsigned}.${base64url(signature)}`;
+  cache.set(env.APNS_KEY_ID,{keyId:env.APNS_KEY_ID,issuedAt:now,token});
+  return token;
 }
 
 /**
@@ -30,6 +37,7 @@ async function providerToken(env) {
  * @returns {Promise<{ok: boolean, status: number, reason: string|null, gone: boolean}>}
  */
 export async function sendPush(env, device, { payload, pushType = 'alert', topicSuffix = '', priority = 10, collapseId = null }) {
+  env = pushConfig(env,device.environment);
   const headers = {
     authorization: `bearer ${await providerToken(env)}`,
     'apns-topic': env.APNS_TOPIC + topicSuffix,

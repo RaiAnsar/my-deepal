@@ -1,8 +1,7 @@
-#if DEBUG
 import DeepalKit
 import Foundation
 
-/// DEBUG stand-in for the service: serves the saved responses from ios/Fixtures and never touches a network.
+/// Offline stand-in for the service: serves the saved responses from ios/Fixtures and never touches a network.
 actor FixtureAPI: ServiceAPI {
     private var current: ServiceState
     private var currentSettings: ServiceSettings
@@ -189,4 +188,3 @@ actor FixtureAPI: ServiceAPI {
     func registerDevice(token: String, environment: String, liveActivityStartToken: String?) async throws {}
     func registerLiveActivity(token: String, environment: String?) async throws {}
 }
-#endif

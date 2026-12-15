@@ -1,0 +1,7 @@
+// The public build has no private service or local secret includes.
+BUNDLE_ID_PREFIX = com.acefina
+DEVELOPMENT_TEAM = 8KZC4573C4
+APS_ENVIRONMENT = production
+HOSTED_SERVICE = YES
+SERVICE_URL =
+APP_TOKEN =

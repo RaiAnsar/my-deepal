@@ -56,6 +56,10 @@ input, select, button {
 }
 input,select { width: 100%; min-width: 0; accent-color: var(--accent) }
 input[type=range] { padding: 0; margin: 0 }
+.consent { display:flex; align-items:flex-start; gap:10px; font-weight:400; color:var(--muted); font-size:.84rem }
+.consent input { flex:0 0 20px; min-height:20px; margin:1px 0 }
+#welcome img { height:158px }
+#welcome h1 { margin-bottom:0 }
 #country { text-transform: uppercase }
 button { font-weight: 650; cursor: pointer }
 button:active { opacity: .75 }

@@ -1,0 +1,264 @@
+// The public API never falls back to the private "main" object or its bearer token.
+// Namespace prefixes are fixed here. No URL, car ID or session from a caller selects a car.
+import { timingSafeEqual } from 'node:crypto';
+import { loginRegion } from './region.mjs';
+
+const ttl = 30 * 86400;
+const now = () => Math.floor(Date.now() / 1000);
+const cookie = '__Host-mydeepal';
+const encode = s => new TextEncoder().encode(s);
+const hex = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+const hash = async s => hex(await crypto.subtle.digest('SHA-256', encode(s)));
+const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const split = s => typeof s === 'string' && /^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(s) ? s.split('.') : [];
+const json = (value, status = 200, headers = {}) => Response.json(value, {status, headers:{
+  'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', ...headers,
+}});
+const deny = () => json({error:'unauthorized', message:'Please sign in again.'},401);
+const reject = message => json({error:'invalid_request', message},400);
+const limited = () => json({error:'slow_down', message:'Please wait a minute before trying again.'},429);
+const select = (env, kind, id) => env.CAR.get(env.CAR.idFromName('community:' + kind + ':' + id));
+const setCookie = grant => ({'Set-Cookie': cookie + '=' + grant + '; Max-Age=' + (grant ? ttl : 0) + '; Path=/; Secure; HttpOnly; SameSite=Strict'});
+const allowed = new Set(['GET state','GET settings','GET events','GET history','PUT settings',
+  'POST devices','POST live-activity','POST command','POST logout']);
+
+export async function community(request, env) {
+  const url = new URL(request.url);
+  const route = request.method + ' ' + url.pathname.slice('/community/v1/'.length);
+  if (route === 'GET health') return json({ok:true,version:2});
+  const login = route === 'POST login/request' || route === 'POST login/verify';
+  if (!login && !allowed.has(route)) return json({error:'not_found'},404);
+  const origin = request.headers.get('origin');
+  const native = !origin && request.headers.get('x-my-deepal-client') === 'ios';
+  // The web app uses only a same-origin, HttpOnly cookie. No CORS or form posts.
+  if (origin && origin !== url.origin) return deny();
+  if (request.method !== 'GET' && !native && origin !== url.origin) return deny();
+  if (!native && request.headers.get('x-my-deepal-client') !== 'web') return deny();
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  if (!(await (login ? env.LOGIN_LIMIT : env.APP_LIMIT).limit({key:ip})).success) return limited();
+  let body = {};
+  if (request.method !== 'GET') {
+    if (!request.headers.get('content-type')?.startsWith('application/json') ||
+        !/^\d+$/.test(request.headers.get('content-length') || '') ||
+        Number(request.headers.get('content-length')) > 4096) return reject('Invalid request size or format.');
+    body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return reject('Invalid request.');
+  }
+  try {
+    if (route === 'POST login/request') {
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254 || !body.region) return reject('Check your email and region.');
+      const region = loginRegion(body.region, null, env);
+      const address = await hash(email);
+      const nonce = random();
+      const ok = await select(env,'code',address).beginCode(email,region,await hash(nonce));
+      return ok ? json({challenge:address+'.'+nonce}) : limited();
+    }
+    if (route === 'POST login/verify') {
+      const [address,nonce] = split(body.challenge);
+      if (!address || typeof body.code !== 'string' || !/^\d{4,8}$/.test(body.code)) return reject('Enter the code from your email.');
+      const result = await select(env,'code',address).finishCode(await hash(nonce),body.code);
+      if (!result) return reject('Invalid or expired code. Check your region or request a new code.');
+      if (result.error) return reject('Link one car in the official app and try again.');
+      if (native) return json(result);
+      const binding = await hash('view:' + result.access);
+      return json({state:{...result.state,binding}},200,setCookie(result.access));
+    }
+    const bearer = request.headers.get('authorization') || '';
+    const web = (request.headers.get('cookie') || '').split(/;\s*/).find(v => v.startsWith(cookie+'='));
+    const [account,secret] = split(native ? (bearer.startsWith('Bearer ') ? bearer.slice(7) : '') : web?.slice(cookie.length+1));
+    if (!account) return deny();
+    // Browsers can have two tabs open across a change of owner. Never operate
+    // on a different car from the one shown in the active tab.
+    const binding = native ? null : await hash('view:' + account + '.' + secret);
+    const view = request.headers.get('x-my-deepal-view');
+    if (!native && (view || route !== 'GET state') && binding !== view) return deny();
+    if (!native && !['GET state','POST logout','POST command'].includes(route)) return deny();
+    const result = await select(env,'owner',account).access(await hash(secret),route,body);
+    if (!result) return deny();
+    if (result.error === 'busy') return json({error:'busy',message:'Wait for the current request to finish, then try again.'},409);
+    if (!native && route === 'GET state') result.binding = binding;
+    return json(result,200,route==='POST logout' && !native ? setCookie('') : {});
+  } catch {
+    return json({error:'failed',message:login ? 'Could not sign in. Check the account region, email and code.' : 'Request failed. Check the latest report before trying again.'},502);
+  }
+}
+
+// A pending code lives in a separate object for up to ten minutes. Only the
+// upstream verified identity can choose the destination of a successful sign-in.
+export async function beginCode(car,email,region,digest) {
+  if (car.busy.has('code')) return false;
+  return car.exclusive('code',async () => {
+    const previous = await car.store.get('code');
+    if (previous && previous.sent + 60 > now()) return false;
+    const sent = now();
+    await car.store.setAlarm((sent+600)*1000);
+    await car.store.put('code',{sent});
+    const client = car.makeClient(region);
+    await client.requestEmailCode(email);
+    await car.store.put('code',{sent,email,digest,session:client.getSession(),attempts:0});
+    return true;
+  });
+}
+
+export async function finishCode(car,digest,code) {
+  if (car.busy.has('code')) return null;
+  return car.exclusive('code',async () => {
+    const pending = await car.store.get('code');
+    if (!pending || pending.sent + 600 <= now() || pending.digest !== digest || pending.attempts >= 5) return null;
+    await car.store.put('code',{...pending,attempts:pending.attempts+1});
+    const client = car.makeClient(pending.session);
+    try { await client.loginWithEmailCode(pending.email,code); } catch { return null; }
+    await car.store.delete('code');
+    await car.store.deleteAlarm();
+    const session = client.getSession();
+    if (!session.accessToken || !session.userId) return null;
+    const account = await hash(JSON.stringify([session.environment,session.country,String(session.userId)]));
+    const secret = random();
+    const accepted = await select(car.env,'owner',account).acceptOwner(session,await hash(secret));
+    if (!accepted) return {error:'no_vehicle'};
+    return {...accepted,access:account+'.'+secret};
+  });
+}
+
+async function releasePush(car) {
+  const grant = await car.store.get('grant');
+  if (!grant) return;
+  const digest = await hash(grant.digest);
+  const devices = Object.values(await car.store.get('devices') || {});
+  const tokens = devices.flatMap(device => [device.token,device.liveActivityStartToken]);
+  tokens.push((await car.store.get('activityToken'))?.token);
+  // An unreachable slot retains only a digest until its own expiry. Always
+  // finish revocation even when one of those cleanup requests fails.
+  await Promise.allSettled(tokens.filter(Boolean).map(async token =>
+    (await pushSlot(car,token)).unlinkPush(digest)));
+}
+
+export async function erase(car) {
+  await releasePush(car);
+  car.deepal = null;
+  await car.store.deleteAlarm();
+  await car.store.deleteAll();
+}
+
+// Drain prior reads and command callbacks before rotating or deleting an account.
+export async function changeOwner(car,operation) {
+  if (car.changing) return {error:'busy'};
+  car.changing = true;
+  try {
+    while (car.tasks.size) await Promise.allSettled([...car.tasks]);
+    return await operation();
+  } finally { car.changing = false; }
+}
+
+export async function acceptOwner(car,session,digest) {
+  const result = await changeOwner(car,async () => {
+    const client = car.makeClient(session);
+    const vehicles = await client.getVehicles();
+    if (vehicles.length !== 1 || !vehicles[0].carId) return null;
+    const vehicle = vehicles[0];
+    const previous = await car.store.get('vehicle');
+    // A changed vehicle must never inherit another vehicle's history or preferences.
+    const priorGrant = await car.store.get('grant');
+    if ((previous && previous.carId !== vehicle.carId) || (priorGrant && priorGrant.expires <= now())) await erase(car);
+    else await releasePush(car);
+    const expires = now()+ttl;
+    await car.store.setAlarm((now()+15)*1000);
+    await car.store.put({grant:{digest,expires}, session:client.getSession(),vehicle,
+      devices:{},activity:null,activityToken:null,lastClimate:null,meta:{session:'ok',failures:0}});
+    car.deepal = client;
+    await car.poll();
+    const localScope = await hash(JSON.stringify([session.environment,session.country,String(session.userId),String(vehicle.carId)]));
+    return {state:await car.getState(),localScope};
+  });
+  if (result?.error) throw new Error('Account busy');
+  return result;
+}
+
+const tokenOK = value => typeof value === 'string' && /^[0-9a-f]{32,512}$/i.test(value);
+const hostedCommands = new Set(['refresh','climate','seatHeat','seatVent','chargeSchedule','chargeLimit','steeringHeat','flash','horn','find']);
+async function valid(car,digest) {
+  const grant = await car.store.get('grant');
+  return grant && grant.expires > now() && timingSafeEqual(encode(digest),encode(grant.digest));
+}
+export function access(car,digest,route,body) {
+  if (route === 'POST logout') return valid(car,digest).then(ok => ok ? changeOwner(car,async () => {
+    if (!await valid(car,digest)) return null;
+    await erase(car);
+    return {ok:true};
+  }) : null);
+  if (car.changing) return {error:'busy'};
+  return car.track((async () => {
+    if (!await valid(car,digest)) return null;
+    switch (route) {
+      case 'GET state': return car.getState();
+      case 'GET history': return car.getHistory(400);
+      case 'GET settings': return car.getSettings();
+      case 'GET events': return car.getEvents(20);
+      case 'PUT settings': return car.putSettings(body);
+      case 'POST devices':
+        if (body.environment !== 'production' || !tokenOK(body.token) ||
+            (body.liveActivityStartToken != null && !tokenOK(body.liveActivityStartToken))) return {error:'bad_token'};
+        await claimPush(car,body.token);
+        if (body.liveActivityStartToken) await claimPush(car,body.liveActivityStartToken);
+        return car.registerDevice(body);
+      case 'POST live-activity':
+        if (!tokenOK(body.token)) return {error:'bad_token'};
+        await claimPush(car,body.token);
+        return car.setLiveActivity({token:body.token,environment:'production'});
+      case 'POST command': {
+        if (!hostedCommands.has(body.type) || body.experimental === true) return {ok:false,error:'unsupported'};
+        if ((await car.meta()).session !== 'ok') return {ok:false,error:'not_signed_in'};
+        const response = await car.command(body);
+        if (response.message) response.message = response.ok ? null : 'Check your vehicle or the official app.';
+        return response;
+      }
+      default: return null;
+    }
+  })());
+}
+
+// A reinstalled app can get the same APNs token under a different account.
+// Keep only a short-lived digest in a separate object, never the token or vehicle.
+async function pushSlot(car,token) {
+  return select(car.env,'push',await hash(token.toLowerCase()));
+}
+
+async function claimPush(car,token) {
+  const grant = await car.store.get('grant');
+  await (await pushSlot(car,token)).linkPush(await hash(grant.digest),grant.expires);
+}
+
+export async function canPush(car,token) {
+  const grant = await car.store.get('grant');
+  return !!grant && grant.expires>now() &&
+    (await pushSlot(car,token)).ownsPush(await hash(grant.digest));
+}
+
+export async function accountAlarm(car) {
+  if (car.changing) { await car.store.setAlarm(Date.now()+60000); return; }
+  return car.track((async () => {
+    const push = await car.store.get('push');
+    if (push) {
+      if (push.expires<=now()) await car.store.delete('push');
+      else await car.store.setAlarm(push.expires*1000);
+      return;
+    }
+    const pending = await car.store.get('code');
+    if (pending) {
+      if (car.busy.has('code') || pending.sent+600>now()) await car.store.setAlarm(Math.max(Date.now()+30000,(pending.sent+600)*1000));
+      else await car.store.delete('code');
+      return;
+    }
+    const grant = await car.store.get('grant');
+    if (!grant) return;
+    if (grant.expires<=now()) {
+      if (car.tasks.size>1) await car.store.setAlarm(Date.now()+60000);
+      else await erase(car);
+      return;
+    }
+    if ((await car.meta()).session==='ok') await car.poll();
+    const next = await car.store.getAlarm();
+    if (!next || next>grant.expires*1000) await car.store.setAlarm(grant.expires*1000);
+  })());
+}

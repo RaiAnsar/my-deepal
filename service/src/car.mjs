@@ -1,5 +1,6 @@
-// The one Durable Object: owns the Changan session, the car's last state, alert memory, devices and settings.
+// One Durable Object per account: owns the Changan session, the car's last state, alert memory, devices and settings.
 
+import * as hosted from './hosted.mjs';
 import { regionOf, loginRegion, checkChallenge } from './region.mjs';
 import { planChange, climateSettings, climateReceipt } from './charging.mjs';
 import { DurableObject } from 'cloudflare:workers';
@@ -41,6 +42,45 @@ export class Car extends DurableObject {
     this.deepal = null;
     this.polling = null;
     this.busy = new Set();
+    this.tasks = new Set();
+    this.hosted = !!env.CAR && ctx.id.toString() !== env.CAR.idFromName('main').toString();
+  }
+
+  track(task) {
+    this.tasks.add(task);
+    const remove = () => this.tasks.delete(task);
+    task.then(remove,remove);
+    return task;
+  }
+
+  defer(task) { this.ctx.waitUntil(this.track(task)); }
+
+  beginCode(...args) { return hosted.beginCode(this,...args); }
+  finishCode(...args) { return hosted.finishCode(this,...args); }
+  acceptOwner(...args) { return hosted.acceptOwner(this,...args); }
+  access(...args) { return hosted.access(this,...args); }
+
+  async linkPush(digest,expires) {
+    await this.store.setAlarm(expires*1000);
+    await this.store.put('push',{digest,expires});
+  }
+  async unlinkPush(digest) {
+    const push = await this.store.get('push');
+    if (push?.digest !== digest) return;
+    await this.store.delete('push');
+    await this.store.deleteAlarm();
+  }
+  async ownsPush(digest) {
+    const push = await this.store.get('push');
+    return push?.digest === digest && push.expires > seconds();
+  }
+  async push(target,message) {
+    if (this.hosted && !await hosted.canPush(this,target.token)) return {ok:false,gone:true};
+    return sendPush(this.env,target,message);
+  }
+
+  diagnostic(...args) {
+    if (!this.hosted) console.log(...args);
   }
 
   get store() {
@@ -55,7 +95,7 @@ export class Car extends DurableObject {
       language: 'en_US',
       session,
       onSessionChange: next => { if (client === this.deepal) this.store.put('session', next); },
-      log: (...args) => console.log('[deepal]', ...args),
+      log: (...args) => this.diagnostic('[deepal]', ...args),
     });
     return client;
   }
@@ -163,7 +203,7 @@ export class Car extends DurableObject {
         failure = err.message;
       }
     }
-    console.log('[functions]', failure);
+    this.diagnostic('[functions]', failure);
     const next = { at: saved ? saved.at : null, nextAt: now + FUNCTIONS_RETRY_S, codes: saved ? saved.codes : [], error: failure };
     await this.store.put('functions', next);
     return next;
@@ -200,7 +240,7 @@ export class Car extends DurableObject {
       if (Number.isFinite(value)) next[key] = value;
     }
     for (const [id, on] of Object.entries((patch && patch.alerts) || {})) {
-      if (id in DEFAULT_SETTINGS.alerts) next.alerts[id] = Boolean(on);
+      if (Object.hasOwn(DEFAULT_SETTINGS.alerts,id)) next.alerts[id] = Boolean(on);
     }
     await this.store.put('settings', next);
     return next;
@@ -224,7 +264,7 @@ export class Car extends DurableObject {
 
   async registerDevice({ token, environment, liveActivityStartToken } = {}) {
     if (typeof token !== 'string' || !/^[0-9a-f]{32,}$/i.test(token)) return { error: 'bad_token' };
-    const devices = (await this.store.get('devices')) || {};
+    const devices = this.hosted ? {} : (await this.store.get('devices')) || {};
     devices[token] = {
       token,
       environment: environment === 'development' ? 'development' : 'production',
@@ -250,7 +290,7 @@ export class Car extends DurableObject {
     if (!step.action) return;
     const content = chargingContent(state, step.phase, now);
     const message = { pushType: 'liveactivity', topicSuffix: '.push-type.liveactivity', priority: step.action === 'update' && step.phase === 'charging' ? 5 : 10 };
-    const send = (target, payload) => sendPush(this.env, target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
+    const send = (target, payload) => this.push(target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
 
     if (step.action === 'start') {
       await this.store.delete('activityToken');
@@ -260,13 +300,13 @@ export class Car extends DurableObject {
       for (const device of Object.values((await this.store.get('devices')) || {})) {
         if (!device.liveActivityStartToken) continue;
         const result = await send({ token: device.liveActivityStartToken, environment: device.environment }, payload);
-        if (!result.ok) console.log('[activity] start', result.status, result.reason);
+        if (!result.ok) this.diagnostic('[activity] start', result.status, result.reason);
       }
     } else {
       const target = await this.store.get('activityToken');
       if (target) {
         const result = await send(target, activityPayload({ action: step.action, content, dismissAt: step.dismissAt }, now));
-        if (!result.ok) console.log('[activity]', step.action, result.status, result.reason);
+        if (!result.ok) this.diagnostic('[activity]', step.action, result.status, result.reason);
         if (result.gone || step.action === 'end') await this.store.delete('activityToken');
       }
     }
@@ -281,15 +321,15 @@ export class Car extends DurableObject {
     let changed = false;
     for (const device of Object.values(devices)) {
       try {
-        const result = await sendPush(this.env, device, { payload: alertPayload(alert), collapseId: alert.id });
+        const result = await this.push(device, { payload: alertPayload(alert), collapseId: alert.id });
         if (result.gone) {
           delete devices[device.token];
           changed = true;
         } else if (!result.ok) {
-          console.log('[apns]', result.status, result.reason);
+          this.diagnostic('[apns]', result.status, result.reason);
         }
       } catch (err) {
-        console.log('[apns] send failed:', err.message);
+        this.diagnostic('[apns] send failed:', err.message);
       }
     }
     if (changed) await this.store.put('devices', devices);
@@ -298,6 +338,7 @@ export class Car extends DurableObject {
   // --- Reading the car ---------------------------------------------------------
 
   async alarm() {
+    if (this.hosted) return hosted.accountAlarm(this);
     await this.poll();
   }
 
@@ -380,13 +421,13 @@ export class Car extends DurableObject {
     return {
       region: regionOf(await this.store.get('session'), this.env),
       session: meta.session,
-      lastError: meta.lastError || null,
+      lastError: this.hosted ? null : meta.lastError || null,
       push: apnsConfigured(this.env),
       hasPin: Boolean(await this.store.get('pin')),
       vehicle: vehicle
         ? { name: vehicle.nickName || vehicle.seriesName, series: vehicle.seriesName, plate: vehicle.licensePlate, imageUrl: vehicle.imageUrl }
         : null,
-      capabilities: await this.capabilities(),
+      capabilities: this.hosted ? { ...await this.capabilities(),lock:false,windows:false,trunk:false } : await this.capabilities(),
       ...(state || {}),
       ...climateReceipt(state?.climate, await this.store.get('lastClimate')),
     };
@@ -414,7 +455,7 @@ export class Car extends DurableObject {
     if (now - (meta.lastWakeAt || 0) < WAKE_COOLDOWN_S) return false;
     await this.patchMeta({ lastWakeAt: now });
     const state = await this.store.get('state');
-    await client.wakeAndWaitForReport(carId, state ? state.updatedAt : null, timeoutMs).catch(err => console.log('[wake]', err.message));
+    await client.wakeAndWaitForReport(carId, state ? state.updatedAt : null, timeoutMs).catch(err => this.diagnostic('[wake]', err.message));
     return true;
   }
 
@@ -427,7 +468,7 @@ export class Car extends DurableObject {
     try {
       return await this.performCommand(body, task => { background = task; });
     } finally {
-      if (background) this.ctx.waitUntil(background.finally(() => this.busy.delete('battery')));
+      if (background) this.defer(background.finally(() => this.busy.delete('battery')));
       else this.busy.delete('battery');
     }
   }
@@ -453,15 +494,15 @@ export class Car extends DurableObject {
     });
     const reply = await waitForReply(job.done, body.waitSeconds ?? 45);
     if (reply) return { ...reply, climateRequestId:job.id };
-    this.ctx.waitUntil(job.done.then(async result => {
+    this.defer(job.done.then(async result => {
       if (!result.ok && (await this.getSettings()).alerts.command_failed) {
-        await this.notify({ id: 'command_failed', title: 'Climate request failed', body: result.message || 'Check climate in the car.' });
+        await this.notify({ id: 'command_failed', title: 'Climate request failed', body: this.hosted ? 'Check climate in the car.' : result.message || 'Check climate in the car.' });
       }
     }));
     return { ok: true, result: 'pending', state: await this.getState(), climateRequestId:job.id };
   }
 
-  async performCommand(body, onBackground = task => this.ctx.waitUntil(task), climateJob = null) {
+  async performCommand(body, onBackground = task => this.defer(task), climateJob = null) {
     const client = await this.client();
     if (!client) return { ok: false, error: 'not_signed_in' };
     const now = seconds();
@@ -566,7 +607,7 @@ export class Car extends DurableObject {
           await this.polling;
           await this.poll();
         };
-        if (body.type === 'climate') this.ctx.waitUntil(readBack());
+        if (body.type === 'climate') this.defer(readBack());
         else await readBack();
         if (result.status === 'failed' && body.type === 'climate') {
           const code = String(result.raw?.resultCode ?? '');
@@ -580,9 +621,9 @@ export class Car extends DurableObject {
         // The caller (Siri) could not wait; finish in the background and say so if it fails.
         const completion = settle.then(async result => {
           if (result.status === 'failed' && (await this.getSettings()).alerts.command_failed) {
-            await this.notify({ id: 'command_failed', title: 'The car refused a command', body: result.message || body.type });
+            await this.notify({ id: 'command_failed', title: 'The car refused a command', body: this.hosted ? body.type : result.message || body.type });
           }
-        }, err => console.log('[command]', err.message));
+        }, err => this.diagnostic('[command]', err.message));
         onBackground(completion);
         return { ok: true, result: 'pending', state: await this.getState() };
       }

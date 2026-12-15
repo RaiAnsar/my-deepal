@@ -1,14 +1,14 @@
 # My Deepal community beta
 
-A self-hosted companion for one owner and one linked vehicle. Independent of Changan. The S05 REEV is the reference car. Other models, including the S07, and gateways outside Pakistan still need owner testing.
+[Download My Deepal or open the web app](https://acefina.com/apps/my-deepal). You can explore a sample car without a Changan account. To connect a live car, use the hosted sign-in with one linked vehicle. No server setup is required.
+
+My Deepal is an independent project. The S05 REEV in Pakistan is the reference vehicle. Other models, including the S07, and gateways outside Pakistan still need owner testing.
 
 | Client | Access | Included |
 | --- | --- | --- |
-| Android 10 and later | Signed MyDeepal.apk from the project's [Releases](https://github.com/RaiAnsar/my-deepal/releases) when published | Sample car, regional sign-in, dashboard, climate, supported charging controls |
-| iPhone | Open your Worker address in Safari and choose Share → Add to Home Screen → Open as Web App → Add | Same mobile dashboard and controls |
-| Native iPhone | [Build from source](../README.md#2-build-the-ios-app-ios) | Full app including energy history, Siri, widgets, optional notifications and Bluetooth diagnostics |
-
-The Android preview works without an account. The web app runs from the owner's Worker. There is no public TestFlight invitation. [Apple explains Home Screen web apps here](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27).
+| Android 10 and later | Install the signed MyDeepal.apk from [Releases](https://github.com/RaiAnsar/my-deepal/releases) after checking its SHA256SUMS | Sample car, regional sign-in, range, odometer, climate and supported charging controls |
+| iPhone web app | [Open in Safari](https://deepal.raiansar.workers.dev/), then Share → Add to Home Screen → Open as Web App → Add | Same dashboard and controls as Android |
+| Native iPhone, iOS 26 and later | Check [Acefina](https://acefina.com/apps/my-deepal) for TestFlight availability | Energy history, Siri, widgets, optional Apple notifications, charging Live Activities and Bluetooth diagnostics |
 
 <p align="center">
   <img src="screenshots/android.png" alt="Android sample dashboard" width="220" />
@@ -20,17 +20,25 @@ These previews use sample data. Check your vehicle’s own feature list before r
 
 ## Pair your car
 
-1. Register with Changan in its official app for the correct country and link one vehicle. Use a separate shared vehicle account where supported. A new sign-in can end your existing official app session.
-2. Deploy the [companion service](../README.md#1-deploy-the-companion-service-service) to your own Cloudflare account. Keep the generated app token in your password manager. The Worker stores your session and vehicle data. Anyone with the token can access that service and send commands. Never use another person's Worker or post a token, sign-in code or PIN.
-3. On Android, check the APK against the published SHA256SUMS before installing. Enter only your Worker’s HTTPS origin. On iPhone open that origin directly in Safari. Connect with the private service token. The mobile dashboard holds it in memory. Disconnect or close the app to end local access. This leaves the Worker running.
-4. Choose the gateway and sales country used for the car account. For Pakistan use **Asia · Singapore** and **PK**. Other gateways are **Asia · Changan Connect**, **Europe** and **Latin America**. Use the account’s two-letter country code independently of your current location. Confirm your email code. A paired service keeps its original country, gateway and vehicle when you sign back in.
-5. Check the vehicle and last report time. Refresh reads the service’s saved report. It does not wake the vehicle. The sample car never sends commands.
+1. Register and link one vehicle in the official Changan app first. A new sign-in can end the official app session. Use a separate shared vehicle account where supported.
+2. Select the account region and the country where you registered. For Pakistan choose **Asia · Singapore** and **PK**. Other gateways are **Asia · Changan Connect**, **Europe** and **Latin America**.
+3. Read the connection permission, enter your Changan email and confirm the one-time code. Never post a sign-in code or car PIN. The hosted beta does not request your control PIN. Lock, window and trunk commands remain private-only.
+4. Check your vehicle name and report time. Web refresh reads the saved report. Native iOS has a separate wake action. The sample car sends no commands.
+5. Only the most recent sign-in stays active. Switching devices revokes the previous session. On the same iPhone, re-authenticating the same account and car restores its saved local logs.
 
-Existing installations should update the Worker first. To enable Safari access, copy the `assets` field from `service/wrangler.example.jsonc` into your own `wrangler.jsonc` and redeploy with the same name and Durable Object binding. Static files are public. Vehicle endpoints still require the app token.
+## Privacy and sign-out
+
+See [privacy and support](https://acefina.com/apps/my-deepal#privacy). Acefina runs the shared service on Cloudflare. It processes sign-in with Changan, retains the session, linked car details, reports, events, settings and notification registrations, and relays requested commands. An uncompleted code request expires in ten minutes. Each sign-in lasts up to 30 days. Sign out to remove hosted data sooner. This leaves the official Changan account in place.
+
+Android and Safari use a secure, HTTP-only session cookie. Native iOS uses the device Keychain and can receive Apple push notifications. **Settings → Sign out and delete data** also clears that car’s local energy and diagnostic history on this iPhone. A revoked or expired session hides local logs until the same owner and car sign back in. Use **Delete earlier data on this iPhone** at sign-in to clear local records from previous sessions without signing back in. No Bluetooth data or electricity tariff is sent to the service.
+
+## Private installations
+
+The hosted APK replaces the private Worker setup in beta 1. Self-hosters can continue using their own Worker in a browser or a private iOS Debug build. See [self-hosting](../README.md#quick-start-self-hosting). For browser access on older deployments, copy the `assets` setting from `service/wrangler.example.jsonc` into your local `wrangler.jsonc` and redeploy. Keep the original Worker name and Durable Object binding when updating. The private API stays at `/v1`. Leave `HOSTED_BETA` off on private installations. The public operator uses `/community/v1` on the existing Worker with both `LOGIN_LIMIT` and `APP_LIMIT` bindings and `HOSTED_BETA` set to `on`.
 
 ## Charging and climate
 
-On native iOS open **Energy → Charging** or **Settings → Charging**. The limit displayed as reported comes from the car. Selecting a percentage only prepares a request. On cars without advertised support, the native app keeps the experimental control behind a separate disclosure and confirmation.
+On native iOS open **Energy → Charging** or **Settings → Charging**. The limit displayed as reported comes from the car. Selecting a percentage only prepares a request. Hosted clients offer a charge limit only when the car advertises support. Private native builds keep an experimental option behind a separate disclosure and confirmation.
 
 Scheduled charging requires a reported plan list and advertised support. A blank end time means until full. The phone’s current GMT offset must match the vehicle. A window can span midnight. Remove the existing plan before creating a replacement. Removing a plan can start charging immediately. Multiple active plans or duplicate active identifiers require checking the car directly.
 
@@ -42,4 +50,4 @@ A request can be accepted before the car changes. Confirm the next reading and t
 
 Install JDK 21, Android platform 37.0 and build tools 36.1.0. Set `ANDROID_HOME` if the SDK is outside the standard macOS location. Set `DEEPAL_KEYS` to a private directory outside the checkout containing a signing keystore named `release.jks` with alias `deepal` and the matching password in a permissions-restricted file called `password`. Use the same key for updates. Run `./android/build.sh`. The APK and SHA256SUMS are written to `android/build/`.
 
-The Android package bundles the dashboard assets and uses Android System WebView. It saves only the service origin. Use a current WebView. Back returns to setup. To roll back a Worker update, use `npx wrangler rollback <previous-version-id>` in the service directory. A rollback does not reverse a command already sent to the car.
+The Android package bundles the dashboard assets and uses Android System WebView. The hosted service address is fixed. Use a current WebView. Back closes an open dialog or exits the app. To roll back a Worker update, use `npx wrangler rollback <previous-version-id>` in the service directory. A rollback does not reverse a command already sent to the car.

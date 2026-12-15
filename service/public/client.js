@@ -7,6 +7,9 @@ const metric = (v, suffix) => valid(v) ? v.toLocaleString() + suffix : '—';
 const display = time => time ? time.slice(0, 2) + ':' + time.slice(2) : 'full';
 const states = { scheduled: 'Waiting for schedule', plugged:'Plugged in', unplugged:'Unplugged', charging_ac:'Charging · AC', charging_dc:'Charging · DC' };
 let token, challenge, sample, current, climateRequest, busy = false;
+const hosted = location.hostname === 'deepal.raiansar.workers.dev' ||
+  (['localhost','127.0.0.1'].includes(location.hostname) && location.search === '?hosted');
+let binding;
 const sampleHost = location.hostname === 'sample.invalid';
 const accountZone = () => {
   const offset = -new Date().getTimezoneOffset();
@@ -20,16 +23,28 @@ function message(value = '', error = false) {
 }
 function screen(name) {
   for (const id of ['pair', 'account', 'car']) show(id, name === id);
-  show('exit', name !== 'pair' && !sampleHost);
+  show('exit', name !== 'pair' && !sampleHost && (!hosted || !!token || sample));
+  if (hosted) {
+    text('exit', sample ? 'Exit preview' : 'Sign out');
+    show('sample', !token && !challenge);
+  }
 }
 async function request(route, body) {
-  const response = await fetch('/v1/' + route, {
-    method: body ? 'POST' : 'GET', redirect:'error', cache:'no-store', credentials:'omit',
-    headers: { Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
+  const response = await fetch((hosted ? '/community/v1/' : '/v1/') + route, {
+    method: body ? 'POST' : 'GET', redirect:'error', cache:'no-store', credentials:hosted ? 'same-origin' : 'omit',
+    headers: hosted ? { 'X-My-Deepal-Client':'web', 'Content-Type':'application/json',
+      ...(binding && !route.startsWith('login/') ? {'X-My-Deepal-View':binding} : {}) } : { Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
     body: body && JSON.stringify(body), signal: AbortSignal.timeout(70000),
   });
+  if (hosted && response.status === 401) {
+    const active = !!token;
+    if (active && route !== 'state') { location.reload(); throw new Error('Sign-in changed.'); }
+    signIn();
+    if (!active && route === 'state') return null;
+    throw new Error('Your sign-in changed. Please sign in again.');
+  }
   if (response.status === 401) throw new Error('Check your private service token.');
-  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Check the Worker address and version.');
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(hosted ? 'The sign-in service is unavailable. Try again later.' : 'Check the Worker address and version.');
   const data = await response.json();
   if (!response.ok || data.error || data.ok === false) throw new Error(data.message || 'The service declined the request.');
   return data;
@@ -92,6 +107,8 @@ async function checkClimate(pending) {
   }
 }
 function render(state) {
+  if (!state) return;
+  if (hosted && !sample && state.binding) { binding = state.binding; token = true; }
   current = state;
   message();
   if (!state.region) throw new Error('Update your Worker to enable regional sign-in.');
@@ -153,7 +170,24 @@ function preview() {
     battery:{percent:71,rangeKm:119,chargeState:'charging_ac',limitPercent:90,schedule:{enabled:false,editable:true,revision:'demo'}},
     odometerKm:4444, fuel:{rangeKm:433}, locked:true });
 }
+function signIn() {
+  token = binding = climateRequest = challenge = undefined;
+  byId('code').value = byId('email').value = '';
+  byId('consent').checked = false;
+  render({session:'none',region:{environment:'release_ase',country:'PK'}});
+}
 byId('exit').onclick = () => {
+  if (hosted && !sample) {
+    text('prompt', 'Sign out and delete data?');
+    text('send', 'Sign out');
+    text('warning', 'This removes your hosted session, vehicle history, alerts and settings. Your Changan account stays active.');
+    byId('confirm').showModal();
+    byId('send').onclick = () => {
+      byId('confirm').close();
+      work(async () => { await request('logout', {}); location.reload(); });
+    };
+    return;
+  }
   token = challenge = current = undefined;
   location.reload();
 };
@@ -169,6 +203,7 @@ form('login', async () => {
   const response = await request('login/request', { email:byId('email').value.trim(), region });
   if (!response.challenge) throw new Error('Update the Worker before continuing.');
   challenge = response.challenge;
+  show('sample', false);
   show('login', false);
   show('verify', true);
   message('Check your email for a one-time code.');
@@ -181,10 +216,14 @@ byId('change').onclick = () => {
 form('verify', async () => {
   const code = byId('code').value.trim();
   byId('code').value = '';
-  render(await request('login/verify', {code, challenge}));
+  const result = await request('login/verify', {code, challenge});
+  byId('email').value = '';
+  challenge = null;
+  render(hosted ? result.state : result);
 });
 function ask(prompt, body) {
   if (sample) { message('Preview only. No command was sent.'); return; }
+  text('send', 'Send to car');
   text('prompt', prompt);
   text('warning', body.type === 'chargeSchedule' && !body.enabled ?
     'Deleting the plan may start charging immediately.' : 'Send this request to ' + (current.vehicle?.name || 'your car') + '?');
@@ -232,3 +271,15 @@ form('schedule', () => {
 });
 text('host', location.hostname);
 if (sampleHost) preview();
+else if (hosted) {
+  show('welcome', true);
+  show('pairTitle', false);
+  show('privacy', true);
+  byId('consent').required = true;
+  byId('sample').onclick = preview;
+  signIn();
+  work(async () => {
+    try { render(await request('state')); }
+    catch { message('Couldn’t check your sign-in. You can still explore the sample car.', true); }
+  });
+} else screen('pair');

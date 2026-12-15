@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.acefina.mydeepal.community" android:versionCode="1" android:versionName="1.0-beta1">
+    package="com.acefina.mydeepal.community" android:versionCode="2" android:versionName="1.0-beta2">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="My Deepal" android:icon="@drawable/icon"

@@ -4,6 +4,12 @@ import SwiftUI
 /// Email, then the code the car maker's service mails to it.
 struct SignInView: View {
     @Bindable var model: CarModel
+    var onboarding = false
+    @State private var preview = false
+    @State private var consent = false
+    @State private var hasEarlierRecords = false
+    @State private var confirmRemoval = false
+    private var ready: Bool { email.contains("@") && !working && (!ConfigStore.isCommunity || consent) }
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var code = ""
@@ -47,6 +53,11 @@ struct SignInView: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    if onboarding {
+                        Button { preview = true } label: {
+                            Label("Explore a sample car", systemImage: "play.circle")
+                        }.disabled(working)
+                    }
                 }
                 .listRowBackground(Theme.surface)
 
@@ -82,6 +93,13 @@ struct SignInView: View {
                         .disabled(codeSent || working)
                         .submitLabel(.send)
                         .onSubmit { Task { await sendCode() } }
+                    if ConfigStore.isCommunity && !codeSent {
+                        Toggle("Allow Acefina to connect to my car", isOn: $consent)
+                            .font(.subheadline).disabled(working)
+                        Text("Acefina uses your Changan session to read the car, send requested controls and deliver alerts. Session, car reports, settings and push tokens are kept for up to 30 days after sign-in. Sign out in Settings to delete them.")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                        Link("Privacy and support", destination: URL(string: "https://acefina.com/apps/my-deepal#privacy")!)
+                    }
                     if !codeSent {
                         Button { Task { await sendCode() } } label: {
                             HStack {
@@ -90,7 +108,7 @@ struct SignInView: View {
                                 if working { ProgressView() }
                             }
                         }
-                        .disabled(!email.contains("@") || working)
+                        .disabled(!ready)
                     }
                 } header: {
                     Text("Car account")
@@ -125,6 +143,28 @@ struct SignInView: View {
                     .listRowBackground(Theme.surface)
                 }
 
+                if onboarding && hasEarlierRecords && !codeSent {
+                    Section {
+                        Button("Delete earlier data on this iPhone", role: .destructive) { confirmRemoval = true }
+                            .disabled(working)
+                            .confirmationDialog("Delete records for all earlier sign-ins on this iPhone?",
+                                                isPresented: $confirmRemoval, titleVisibility: .visible) {
+                                Button("Delete local records", role: .destructive) {
+                                    do {
+                                        try EarlierSignIns.remove()
+                                        hasEarlierRecords = EarlierSignIns.hasRecords
+                                    } catch {
+                                        errorText = "Couldn’t remove all local records. Try again after unlocking this phone."
+                                    }
+                                }
+                            } message: {
+                                Text("Removes energy logs, fault codes, fuel logs and dongle pairings saved on this phone. Your hosted and Changan accounts stay active.")
+                            }
+                    } footer: {
+                        Text("You can sign in again with the same account and car to restore your local history.")
+                    }
+                }
+
                 if let errorText {
                     Section {
                         Label(errorText, systemImage: "exclamationmark.triangle.fill")
@@ -137,7 +177,11 @@ struct SignInView: View {
             .background(Theme.ground.ignoresSafeArea())
             .navigationTitle("Sign in")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                if !onboarding { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            }
+            .onAppear { if onboarding { hasEarlierRecords = EarlierSignIns.hasRecords } }
+            .fullScreenCover(isPresented: $preview) { SampleCar() }
             .onChange(of: model.state?.region, initial: true) { _, _ in syncRegion() }
             .onChange(of: paired) { _, _ in syncRegion() }
         }
@@ -151,16 +195,17 @@ struct SignInView: View {
     }
 
     private func sendCode() async {
-        guard email.contains("@"), !working else { return }
+        guard ready else { return }
         working = true
         errorText = nil
         defer { working = false }
         do {
-            guard let original = model.state?.region else {
+            let chosen = AccountRegion(country: country, environment: gateway)
+            guard let original = model.state?.region ?? (ConfigStore.isCommunity ? chosen : nil) else {
                 throw APIError.service(message: "Update your Worker before signing in with a region.")
             }
             challenge = try await model.requestLoginCode(email: email.trimmingCharacters(in: .whitespaces),
-                                                         region: paired ? original : AccountRegion(country: country, environment: gateway))
+                                                         region: paired ? original : chosen)
             focus = .code
         } catch {
             errorText = CarModel.words(error)
@@ -174,9 +219,34 @@ struct SignInView: View {
         defer { working = false }
         do {
             try await model.verifyLogin(code: code.trimmingCharacters(in: .whitespaces), challenge: challenge)
-            dismiss()
+            if !onboarding { dismiss() }
         } catch {
             errorText = CarModel.words(error)
         }
+    }
+}
+
+private struct SampleCar: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var model = CarModel()
+    @State private var section = 0
+
+    var body: some View {
+        TabView(selection: $section) {
+            Tab("Car", systemImage: "car.side.fill", value: 0) {
+                MainView(model: model) { section = 1 }
+            }
+            Tab("Energy", systemImage: "bolt.fill", value: 1) { EnergyView(model: model) }
+        }
+        .safeAreaInset(edge: .top) {
+            HStack {
+                Text("Sample car · Offline").font(.subheadline.weight(.medium))
+                Spacer()
+                Button("Exit preview") { dismiss() }
+            }.padding(.horizontal).frame(minHeight: 44).background(.bar)
+        }
+        .onAppear { model.explore() }
+        .task { await model.energy.refresh() }
+        .appAppearance()
     }
 }

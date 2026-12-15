@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var savingPIN = false
     @State private var notificationStatus = ""
     @State private var showSignIn = false
+    @State private var confirmSignOut = false
+    @State private var deleting = false
+    @State private var signOutError: String?
     @State private var showRate = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     private let store = AppEnvironment.store
@@ -58,9 +61,9 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Theme.surface)
                 }
-                pinSection
+                if !ConfigStore.isCommunity { pinSection }
                 accountSection
-                serviceSection
+                if !ConfigStore.isCommunity { serviceSection }
                 obdSection
                 Section {
                     LabeledContent("Notifications", value: notificationStatus)
@@ -100,8 +103,10 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task {
-                urlText = store.effectiveURLString
-                tokenText = store.effectiveToken
+                if !ConfigStore.isCommunity {
+                    urlText = store.effectiveURLString
+                    tokenText = store.effectiveToken
+                }
                 notificationStatus = await PushCoordinator.authorizationText()
                 if model.settings == nil { await model.loadSettings() }
             }
@@ -246,7 +251,26 @@ struct SettingsView: View {
     private var accountSection: some View {
         Section {
             LabeledContent("Car session", value: sessionText)
-            Button("Sign in to the car again") { showSignIn = true }
+            if ConfigStore.isCommunity {
+                if model.state?.session == .expired { Button("Sign in again") { showSignIn = true }.disabled(deleting) }
+                Button(deleting ? "Signing out…" : "Sign out and delete data", role: .destructive) { confirmSignOut = true }
+                    .disabled(deleting)
+                    .confirmationDialog("Delete My Deepal data?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                        Button("Sign out and delete", role: .destructive) {
+                            deleting = true
+                            Task {
+                                defer { deleting = false }
+                                do { try await model.signOut() }
+                                catch { signOutError = CarModel.words(error) }
+                            }
+                        }
+                    } message: {
+                        Text("Removes the hosted session, car reports, settings and alerts, plus energy and diagnostics on this phone. Your Changan account stays active.")
+                    }
+                if let signOutError { Text(signOutError).foregroundStyle(Theme.alarm) }
+            } else {
+                Button("Sign in to the car again") { showSignIn = true }
+            }
         } header: {
             Text("Account")
         } footer: {

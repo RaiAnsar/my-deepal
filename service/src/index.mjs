@@ -1,5 +1,6 @@
-// HTTP front door. Everything except /v1/health needs the app token.
+// Separate hosted and private API routes. Only the private API uses the original app token.
 
+import { community } from './hosted.mjs';
 import { Car } from './car.mjs';
 
 export { Car };
@@ -25,6 +26,11 @@ export default {
     const url = new URL(request.url);
     const route = `${request.method} ${url.pathname}`;
     if (route === 'GET /v1/health') return json({ ok: true });
+    if (url.pathname.startsWith('/community/v1/')) {
+      if (env.HOSTED_BETA !== 'on') return json({error:'unavailable'},503);
+      try { return await community(request,env); }
+      catch { return json({error:'unavailable'},503); }
+    }
     if (!env.APP_TOKEN) return json({ error: 'not_configured' }, 503);
     if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
 

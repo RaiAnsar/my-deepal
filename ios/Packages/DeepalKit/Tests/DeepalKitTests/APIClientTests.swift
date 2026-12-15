@@ -3,6 +3,29 @@ import Testing
 @testable import DeepalKit
 
 @Suite struct APIClientTests {
+    @Test func communityUsesIsolatedSession() async throws {
+        let recorder = Recorder()
+        let config = ServiceConfig.onboarding
+        StubURLProtocol.register(host: config.baseURL.host!) { request in
+            recorder.add(request)
+            let data = request.url?.lastPathComponent == "verify"
+                ? #"{"state":{"session":"ok"},"access":"only-this-grant","localScope":"owner-car"}"# : #"{"ok":true}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(data.utf8))
+        }
+        let login = APIClient(config: config, session: stubSession())
+        let result = try await login.signIn(code: "123456", challenge: "test")
+        #expect(result.localScope == "owner-car")
+        let first = try #require(recorder.last)
+        #expect(first.url?.path == "/community/v1/login/verify")
+        #expect(first.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(first.value(forHTTPHeaderField: "X-My-Deepal-Client") == "ios")
+        #expect(!first.httpShouldHandleCookies)
+        let active = ServiceConfig(baseURL: config.baseURL, token: result.access)
+        try await APIClient(config: active, session: stubSession()).signOut()
+        #expect(recorder.last?.url?.path == "/community/v1/logout")
+        #expect(recorder.last?.value(forHTTPHeaderField: "Authorization") == "Bearer only-this-grant")
+    }
+
     @Test func stateRequestCarriesTheBearerToken() async throws {
         let rec = Recorder()
         let client = stubClient(body: String(decoding: try Fixtures.data("state.json"), as: UTF8.self), recorder: rec)
