@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildState, nextPollDelay, relativeHumidity } from '../src/state.mjs';
+import { buildState, nextPollDelay, relativeHumidity, historyReading, fingerprint } from '../src/state.mjs';
 import { evaluate } from '../src/rules.mjs';
 import { live, rest, NOW } from './fixtures.mjs';
 
@@ -32,6 +32,7 @@ test('a sleeping car keeps what the last live read knew', () => {
   const prev = buildState({ live: live(), rest: rest(), prev: null, now: NOW });
   const later = buildState({ live: null, rest: rest(), prev, now: NOW + 900 });
   assert.deepEqual(later.fuel, { percent: 67, rangeKm: 598 });
+  assert.equal(later.odometerKm, 1055.9);
   assert.equal(later.climate.on, false);
   assert.equal(later.keyBatteryLow, false);
   const nothing = buildState({ live: null, rest: null, prev, now: NOW + 1800 });
@@ -99,4 +100,29 @@ test('poll cadence', () => {
 test('relative humidity', () => {
   assert.equal(relativeHumidity(6.95, 17), 48);
   assert.equal(relativeHumidity(null, 17), null);
+});
+
+test('distance changes are recorded without changing the polling or alert fingerprint', () => {
+  const s = buildState({ live: live(), rest: null, prev: null, now: NOW });
+  const first = historyReading(null, s, NOW, true);
+  assert.equal(first.odometerKm, 1055.9);
+  assert.equal(first.percent, 66);
+  assert.equal(first.charge, 'charging_ac');
+  assert.equal(historyReading(s, { ...s, polledAt: NOW + 120 }, NOW + 120, true), null);
+  const moved = { ...s, odometerKm: 1056.1 };
+  assert.equal(fingerprint(s), fingerprint(moved));
+  assert.deepEqual(historyReading(s, moved, NOW + 240, true), { ...first, t: NOW + 240, odometerKm: 1056.1 });
+  assert.equal(historyReading(s, { ...s, powerOn: true }, NOW + 360, false).power, true);
+});
+
+test('distance-only updates are throttled on a drive, never a stop or a battery change', () => {
+  const parked = buildState({ live: Object.assign(live(), { chargingStatus: 0 }), rest: null, prev: null, now: NOW });
+  const start = { ...parked, powerOn: true };
+  const moved = { ...start, odometerKm: start.odometerKm + 1 };
+  assert.ok(historyReading(parked, start, NOW, true, NOW - 15));
+  assert.equal(historyReading(start, moved, NOW + 120, true, NOW), null);
+  assert.equal(historyReading(start, moved, NOW + 900, true, NOW).odometerKm, moved.odometerKm);
+  const changed = { ...moved, battery: { ...moved.battery, percent: 65 } };
+  assert.equal(historyReading(start, changed, NOW + 120, true, NOW).percent, 65);
+  assert.equal(historyReading(start, { ...moved, powerOn: false }, NOW + 120, true, NOW).power, false);
 });

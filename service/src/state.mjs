@@ -77,6 +77,9 @@ export function buildState({ live, rest, prev, now }) {
   const fuelRange = pick(num(fuelRaw.remainingRange), prev && prev.fuel.rangeKm);
   const insideC = pick(main.insideTemperatureC, prev && prev.climate.insideC);
   const updatedAt = pick(main.lastUpdated, prev && prev.updatedAt);
+  // REST truncates to whole kilometres. Preserve the live fraction within that same kilometre.
+  const odometerKm = !live && Number.isInteger(main.odometerKm) && Math.floor(prev?.odometerKm) === main.odometerKm
+    ? prev.odometerKm : pick(main.odometerKm, rest?.odometerKm, prev?.odometerKm);
 
   // The live report has no trustworthy steering wheel state and sleeping seats report nothing: REST fills those.
   const seat = side => pick(live && live.seatHeat[side], rest && rest.seatHeat[side], prev && prev.comfort.seatHeat[side]);
@@ -87,7 +90,7 @@ export function buildState({ live, rest, prev, now }) {
     polledAt: now,
     awake: Boolean(live) && updatedAt !== null && now - updatedAt < AWAKE_WINDOW_S,
     powerOn: main.powerStatus === null ? (prev ? prev.powerOn : null) : main.powerStatus !== 0,
-    odometerKm: pick(live && live.odometerKm, main.odometerKm, prev && prev.odometerKm),
+    odometerKm,
     battery: {
       percent,
       rangeKm: batteryRange,
@@ -147,3 +150,21 @@ export function fingerprint(state) {
 }
 
 export const _test = { round };
+
+/** Keep distance in history even on short drives with no change to the battery gauge.
+ * This is independent of the fingerprint used for the polling schedule. */
+export function historyReading(prev, state, now, live, lastReadingAt = null) {
+  if (!state) return null;
+  if (prev && fingerprint(prev) === fingerprint(state)) {
+    if (prev.odometerKm === state.odometerKm) return null;
+    // Keep the 400-row window for gauge changes and every start/stop. Sample distance
+    // alone at most every 15 minutes while driving. Parked changes may be a missed trip.
+    if (state.powerOn && lastReadingAt != null && now - lastReadingAt < 900) return null;
+  }
+  const b = state.battery;
+  return {
+    t: now, live, awake: state.awake, charge: b.chargeState, percent: b.percent, amps: b.currentA,
+    toFull: b.minutesToFull, locked: state.locked, power: state.powerOn, climate: state.climate.on,
+    odometerKm: state.odometerKm,
+  };
+}
