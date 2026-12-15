@@ -41,12 +41,19 @@ actor FixtureAPI: ServiceAPI {
             state.comfort?.seatVent?.driver = 2
             state.comfort?.seatHeat?.passenger = 1
             state.climate?.outsideC = 31
+        case "open":
+            state.locked = false
+            state.openings?.doors?.driver = true
+            state.openings?.windows?.frontLeft = true
+            state.openings?.trunk = true
         case "alarm":
             state.locked = false
             state.battery?.charging = false
             state.battery?.chargeState = .unplugged
             state.battery?.plugged = false
             state.battery?.percent = 14
+            state.battery?.rangeKm = 23
+            state.totalRangeKm = 621
             state.battery?.minutesToFull = nil
             state.tires?.frontLeft?.bar = 1.9
             state.tires?.frontLeft?.alarm = true
@@ -91,6 +98,56 @@ actor FixtureAPI: ServiceAPI {
         case .chargeLimit, .flash, .horn, .find, .refresh: break
         }
         return CommandResponse(ok: true, result: .success, state: current)
+    }
+
+    private var sampleHistory: [EnergyReading]?
+
+    func history() async throws -> [EnergyReading] {
+        if variant == "error" { throw APIError.network("No internet connection.") }
+        if variant == "empty" || variant == "none" { return [] }
+        if let sampleHistory { return sampleHistory }
+        let calendar = Calendar.current
+        let now = Date()
+        var rows: [EnergyReading] = []
+        var km = 1055.9
+        // Build backwards so the newest odometer matches the dashboard.
+        for day in 0..<14 {
+            let base = calendar.date(byAdding: .day, value: -day, to: now)!
+            let midnight = calendar.startOfDay(for: base)
+            let offset = day == 0 ? min(16 * 3600, Int(now.timeIntervalSince(midnight))) : 18 * 3600
+            let end = Int(midnight.timeIntervalSince1970) + offset
+            let first = 8 + day % 5
+            let second = 5 + day % 3
+            let distance = Double(18 + day % 6)
+            func add(_ seconds: Int, _ level: Int, _ power: Bool = false, _ charge: ChargeState = .unplugged) {
+                let t = end - seconds
+                if t >= Int(midnight.timeIntervalSince1970) {
+                    rows.append(.init(t: t, percent: Double(level), power: power, charge: charge, odometerKm: km))
+                }
+            }
+            if day == 0 && current.isCharging {
+                add(0, 68, false, .chargingAC)
+                add(1500, 60, false, .chargingAC)
+            } else {
+                add(0, 60)
+            }
+            add(1800, 60)
+            add(2800, 60 + second, true)
+            km -= 10.4
+            add(3000, 60 + second)
+            add(5300, 60 + second)
+            add(7500, 60 + second + first, true)
+            km -= distance
+            add(7700, 60 + second + first)
+            if day % 2 == 1 {
+                add(8300, 60 + second + first, false, .plugged)
+                add(9900, 72, false, .chargingDC)
+                add(11500, 60, false, .chargingDC)
+                add(11600, 60)
+            }
+        }
+        sampleHistory = rows
+        return rows
     }
 
     func events(limit: Int) async throws -> [ServiceEvent] {

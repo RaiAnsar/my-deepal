@@ -7,12 +7,13 @@ An open-source, self-hosted native iOS companion app, WidgetKit/Live Activity su
   &nbsp;&nbsp;
   <img src="docs/screenshots/dark.png" alt="My Deepal Dark Mode" width="260" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/alarm-dark.png" alt="My Deepal Active Alerts" width="260" />
+  <img src="docs/screenshots/energy.png" alt="Energy use and estimated cost by day" width="260" />
 </p>
 
 ## Highlights
 
-- **50/50 Vehicle Dashboard** — EV battery %, electric range, live AC/DC charging amperage & ETA, fuel level, and combined total range on the left; nose-up overhead vehicle view with 4-corner tire PSI and roof lock control on the right.
+- **Vehicle dashboard** — See total range, lock status, odometer, electric and petrol range, charge current and ETA next to an S05 illustration that reflects reported openings. Tap **Tires** for wheel pressures and the roof lock control. Low pressure brings this view up automatically.
+- **Energy** — Explore individual drives and charging visits, daily and weekly totals, distance and estimated electricity costs in your currency. Tap a drive to mark it **EV only**. Tap the odometer or gauges on the dashboard to jump to the log.
 - **Remote Controls** — Lock/unlock, windows, trunk, flash headlights, sound horn, cabin climate (with custom Heat/Cool presets and target temperature stepper), driver & passenger seat heating/ventilation, and steering wheel heating (dynamically filtered by your car's reported capability list).
 - **Home Screen, Lock Screen & Mac Desktop Widgets** — Small Home Screen widget (automatically available on macOS via iPhone Continuity Widgets), Lock Screen circular/rectangular/inline widgets, and a **Charging Live Activity** with Dynamic Island progress.
 - **Siri & Shortcuts** — Built-in App Intents for heating/cooling the cabin, locking/unlocking, closing windows, checking battery/lock status, and finding your car.
@@ -58,6 +59,7 @@ Changan accounts allow **one active session at a time** — tokens expire hourly
 │   ├── Config/             # `App.xcconfig` defaults + `Secrets.example.xcconfig`
 │   ├── Fixtures/           # Offline fixture data (`-fixture` debug launch argument)
 │   └── project.yml         # XcodeGen project specification
+├── adb/                    # Read-only head-unit summaries and offline tests
 └── DESIGN.md               # iOS design system tokens & asset provenance
 ```
 
@@ -134,14 +136,32 @@ Open **My Deepal** on your iPhone, tap **Sign in**, and enter the email address 
 
 To enable lock/unlock, windows, and trunk controls, save your 6-digit remote-control PIN once under **Settings → Control PIN** (verified against the car and stored only in your Durable Object).
 
+## Energy and mileage
+
+Open **Energy** or tap the odometer on **Car**. Choose **Day** or **Week**, then tap the date to browse the calendar. Tap a bar to see that day's visits. **Settings → Electricity cost** and the sliders on **Energy** open the same editor. Enter the usable battery capacity in kWh and select a currency. A blank price leaves costs unset. Zero means free electricity. Changing the tariff recalculates every estimate at the new rate without converting currencies.
+
+- **Drives** use unplugged power-on sessions as a proxy for trips. A stationary session can appear here. The service cannot confirm that the range extender stayed off. Open a visit and turn on **EV only** for drives you know were fully electric.
+- **Charging** groups readings while plugged in. A pause during a visit stays with that charge. The net battery increase and the net decrease on drives are separate views of energy and are never added together.
+- A ten-point drop on a 20 kWh usable pack gives an estimated 2 kWh. Multiplying by the selected price gives the estimated electricity cost. These estimates exclude charging losses, fees and petrol. Percentage changes can miss small trips, especially between polls. Day boundaries use the phone’s calendar. Observed changes across midnight are apportioned by time. Visit details show the full session.
+- The iPhone merges up to 400 recent history entries per refresh and keeps up to 180 days locally per service URL, including across app token changes. Long gaps during activity split the log. Partial visits show observed readings only. Period mileage starts with the first available reading and needs two readings. On older Workers only phone observations provide mileage. Updating the Worker adds odometer readings to new history entries. Neither fetching history nor changing the price wakes the vehicle.
+
+See the [EV-only view](docs/screenshots/ev.png), [charging log](docs/screenshots/charges.png), [price editor](docs/screenshots/rate.png) and [low tire warning](docs/screenshots/alarm-dark.png) with sample data.
+
+For the offline demo, launch with `-fixture -fixtureTab energy`. Add `-fixtureCharges`, `-fixtureEV`, `-fixtureDay`, `-fixtureRate`, or `-fixtureVariant unpriced` to inspect a particular state. Prices, capacities and drives in fixtures are examples.
+
+## Read-only Android head-unit summary
+
+With the vehicle parked and an already authorized ADB connection, run `python3 adb/snapshot.py`. If multiple devices are attached, select the head unit with `ADB_SERIAL=<serial>`. You can supply its known IPv4 address and port as a positional argument. Each read has a 12-second timeout. No device settings are changed.
+
+Each run creates a private folder in `dumps/` with `SUMMARY.txt` and `snapshot.json`. Use `python3 adb/snapshot.py --compare dumps/<previous>/snapshot.json` to see changes to Android version, build, display, available memory and storage. A partial report exits with code 2. The summary omits device serials, addresses, app lists, raw logs, settings and screenshots.
+
 ## Running Tests
 
 ```bash
-# Backend service tests (offline)
-cd service && npm test
-
-# Shared Swift package tests (offline)
-cd ios/Packages/DeepalKit && swift test
+# From the repository root, all offline
+(cd service && npm test)
+(cd ios/Packages/DeepalKit && swift test)
+python3 -m unittest discover -s adb
 ```
 
 ## Security Notes
@@ -155,6 +175,7 @@ cd ios/Packages/DeepalKit && swift test
 **My Deepal** is an independent, unofficial open-source project. It is not made, endorsed, or supported by Deepal or Changan. Use at your own risk.
 
 - The Changan/Deepal REST & MQTT protocol implementation (`service/src/deepal/`) and the overhead S05 vehicle graphic (`CarTop`) are derived from [homey-deepal](https://github.com/hrkvalvik/homey-deepal) by **hrkvalvik**, built on [ha-deepal-alternative](https://github.com/Sunek0/ha-deepal-alternative) by **Sunek0** and contributors — both under the MIT License.
+- The layered S05 side view in `Assets.xcassets/S05` comes from [ha-deepal-alternative](https://github.com/Sunek0/ha-deepal-alternative) under the MIT License. See [the bundled notice](ios/MyDeepal/Resources/S05-LICENSE.txt). The [S05 Companion](https://github.com/rmxs/deepal-S05-Companion) inspired the dashboard layout and energy views.
 - Generic fault code descriptions (`ios/MyDeepal/Resources/TroubleCodes.json`) come from [dtc-database](https://github.com/Wal33D/dtc-database) by **Wal33D**, under the MIT License (notice in `TroubleCodes-LICENSE.txt`).
 
 ## License

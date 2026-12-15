@@ -14,7 +14,7 @@ struct ActionsRow: View {
 
     var body: some View {
         if hasControls {
-            if dynamicTypeSize.isAccessibilitySize {
+            if dynamicTypeSize >= .xxLarge {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
                     tiles
                 }
@@ -142,50 +142,34 @@ struct ActionTile: View {
     var busy = false
     var flagged = false
     let action: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
-        let stroke: Color = flagged
-            ? Theme.warn.opacity(colorScheme == .dark ? 0.48 : 0.34)
-            : (colorScheme == .dark ? Color.white.opacity(0.085) : Color.primary.opacity(0.065))
-
+        let tint = flagged ? Theme.warn : Color.primary
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 Group {
                     if busy {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: symbol)
-                            .font(.system(.title3, weight: .semibold))
-                            .imageScale(.medium)
+                            .font(.title3.weight(.medium))
                     }
                 }
-                .frame(height: 24)
-                .foregroundStyle(flagged ? Theme.warn : Color.primary)
-
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(flagged ? Theme.warn : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 66)
-            .background(Theme.surface, in: shape)
-            .overlay {
-                if flagged {
-                    shape.fill(Theme.warn.opacity(colorScheme == .dark ? 0.16 : 0.08))
+                .foregroundStyle(tint)
+                .frame(width: 52, height: 52)
+                .background(Theme.surface, in: Circle())
+                .overlay {
+                    Circle().strokeBorder(flagged ? Theme.warn.opacity(0.5) : Color.primary.opacity(0.08))
+                    if flagged { Circle().fill(Theme.warn.opacity(0.09)) }
                 }
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(flagged ? Theme.warn : Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .overlay {
-                shape.strokeBorder(stroke, lineWidth: colorScheme == .dark ? 0.8 : 0.6)
-            }
-            .shadow(
-                color: .black.opacity(colorScheme == .dark ? 0.25 : 0.04),
-                radius: colorScheme == .dark ? 6 : 8,
-                y: 2
-            )
+            .frame(maxWidth: .infinity, minHeight: 66)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .disabled(busy)

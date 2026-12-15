@@ -81,6 +81,10 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/live-activity", body: Body(token: token, environment: environment), rejectsErrorBody: true)
     }
 
+    public func history() async throws -> [EnergyReading] {
+        try await send("GET", "v1/history", query: [URLQueryItem(name: "limit", value: "400")])
+    }
+
     public func events(limit: Int = 50) async throws -> [ServiceEvent] {
         try await send("GET", "v1/events", query: [URLQueryItem(name: "limit", value: String(limit))])
     }

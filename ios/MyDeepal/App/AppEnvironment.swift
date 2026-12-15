@@ -41,6 +41,7 @@ enum AppEnvironment {
 protocol ServiceAPI: Sendable {
     func state() async throws -> ServiceState
     func command(_ command: Command, waitSeconds: Int?) async throws -> CommandResponse
+    func history() async throws -> [EnergyReading]
     func events(limit: Int) async throws -> [ServiceEvent]
     func settings() async throws -> ServiceSettings
     func updateSettings(_ patch: SettingsPatch) async throws -> ServiceSettings

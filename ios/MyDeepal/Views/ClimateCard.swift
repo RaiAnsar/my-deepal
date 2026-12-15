@@ -8,6 +8,8 @@ struct ClimateCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.dynamicTypeSize) private var size
+
     private var isOn: Bool {
         if let v = model.optimistic["climate"] { return v == 1 }
         return state.climate?.on ?? false
@@ -15,62 +17,65 @@ struct ClimateCard: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    Task { await model.setClimate(on: !isOn) }
-                } label: {
-                    let activeForeground: Color = colorScheme == .dark ? Theme.ground : .white
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(isOn ? Color.accentColor : Theme.well)
-                        if model.isBusy("climate") {
-                            ProgressView().tint(isOn ? activeForeground : nil)
-                        } else {
-                            Image(systemName: "fan.fill")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(isOn ? activeForeground : Color.primary)
-                                .symbolEffect(.rotate, isActive: isOn && !reduceMotion)
+            let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await model.setClimate(on: !isOn) }
+                    } label: {
+                        let activeForeground: Color = colorScheme == .dark ? Theme.ground : .white
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(isOn ? Color.accentColor : Theme.well)
+                            if model.isBusy("climate") {
+                                ProgressView().tint(isOn ? activeForeground : nil)
+                            } else {
+                                Image(systemName: "fan.fill")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(isOn ? activeForeground : Color.primary)
+                                    .symbolEffect(.rotate, isActive: isOn && !reduceMotion)
+                            }
+                        }
+                        .frame(width: 50, height: 50)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(model.isBusy("climate"))
+                    .accessibilityLabel("Climate")
+                    .accessibilityValue(isOn ? "On" : "Off")
+                    .accessibilityHint(isOn ? "Turns the climate off" : "Turns the climate on at \(model.targetC) degrees")
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("Climate")
+                                .font(.headline)
+                            Text(isOn ? "On" : "Off")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isOn ? Color.accentColor : Theme.muted)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    isOn ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12) : Theme.well,
+                                    in: .capsule
+                                )
+                        }
+                        if let temps {
+                            Text(temps)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(2)
+                                .monospacedDigit()
                         }
                     }
-                    .frame(width: 50, height: 50)
-                }
-                .buttonStyle(PressableStyle())
-                .disabled(model.isBusy("climate"))
-                .accessibilityLabel("Climate")
-                .accessibilityValue(isOn ? "On" : "Off")
-                .accessibilityHint(isOn ? "Turns the climate off" : "Turns the climate on at \(model.targetC) degrees")
+                    .accessibilityElement(children: .combine)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Climate")
-                            .font(.headline)
-                        Text(isOn ? "On" : "Off")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(isOn ? Color.accentColor : Theme.muted)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(
-                                isOn ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12) : Theme.well,
-                                in: .capsule
-                            )
-                    }
-                    if let temps {
-                        Text(temps)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(2)
-                            .monospacedDigit()
-                    }
+                    Spacer(minLength: 4)
                 }
-                .accessibilityElement(children: .combine)
-
-                Spacer(minLength: 4)
 
                 TargetStepper(value: $model.targetC, range: Command.temperatureRange, active: isOn)
                     .onChange(of: model.targetC) { model.targetChanged() }
             }
 
-            HStack(spacing: 10) {
+            layout {
                 preset(
                     "Heat \(model.presets.heat)°",
                     symbol: "flame.fill",
@@ -176,7 +181,7 @@ struct TargetStepper: View {
             Image(systemName: symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 40, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())

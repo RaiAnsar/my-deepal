@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var savingPIN = false
     @State private var notificationStatus = ""
     @State private var showSignIn = false
+    @State private var showRate = false
     @State private var limitResult: (text: String, ok: Bool)?
     @AppStorage("chargeLimitPercent") private var chargeLimit = 80
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
@@ -21,6 +22,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { showRate = true } label: {
+                        LabeledContent {
+                            Text(model.energy.log.rate?.currency ?? "Set up")
+                        } label: {
+                            Label("Electricity cost", systemImage: "bolt.fill")
+                        }
+                    }
+                    .disabled(!model.isConfigured)
+                }
+                .listRowBackground(Theme.surface)
                 if let s = model.settings {
                     alertsSection(s)
                     thresholdsSection(s)
@@ -76,7 +88,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence. Fault code descriptions come from dtc-database by Wal33D, also under the MIT licence.")
+                    Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence. The S05 side view is from ha-deepal-alternative (MIT). Fault code descriptions come from dtc-database by Wal33D, also under the MIT licence.")
                 }
                 .listRowBackground(Theme.surface)
             }
@@ -91,6 +103,7 @@ struct SettingsView: View {
                 notificationStatus = await PushCoordinator.authorizationText()
                 if model.settings == nil { await model.loadSettings() }
             }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy) }
             .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         }
     }

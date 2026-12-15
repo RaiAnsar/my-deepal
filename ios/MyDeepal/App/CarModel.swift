@@ -21,6 +21,8 @@ final class CarModel {
     private(set) var loadErrorIsAuth = false
     private(set) var isConfigured = false
 
+    let energy = EnergyModel()
+
     // Alerts and settings
     private(set) var events: [ServiceEvent] = []
     private(set) var eventsFailed = false
@@ -63,6 +65,7 @@ final class CarModel {
     func configure() {
         api = AppEnvironment.makeAPI()
         isConfigured = api != nil
+        energy.configure(api: api, config: store.config)
         if let cached = store.cachedState(), state == nil, !AppEnvironment.isFixtureMode {
             state = cached.state
             syncTarget(from: cached.state)
@@ -73,6 +76,7 @@ final class CarModel {
     func reconfigure() async {
         configure()
         onConfigChanged?()
+        Task { await energy.refresh(force: true) }
         loadError = nil
         settings = nil
         await load()
@@ -90,7 +94,9 @@ final class CarModel {
         isLoading = true
         defer { isLoading = false }
         do {
+            let config = store.config
             let fresh = try await api.state()
+            guard config == store.config else { return }
             loadError = nil
             loadErrorIsAuth = false
             apply(fresh)
@@ -159,6 +165,7 @@ final class CarModel {
             store.saveState(json: data)
             WidgetCenter.shared.reloadAllTimelines()
         }
+        energy.observe(fresh)
         onStateApplied?(fresh, settings)
     }
 

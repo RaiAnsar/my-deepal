@@ -1,31 +1,45 @@
 import DeepalKit
 import SwiftUI
 
-/// 50/50 hero row: dual-powertrain energy on the left, vertical Deepal S05 with PSI and roof lock on the right.
+/// One continuous vehicle surface. Tire alarms take priority over the preferred camera angle.
 struct VehicleHero: View {
     @Bindable var model: CarModel
     let state: ServiceState
     let settings: ServiceSettings?
+    let openEnergy: () -> Void
     let confirm: (Confirmation) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage("showTires") private var showTires = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var rangeSize: CGFloat = 46
+
+    private var tireAlarm: Bool {
+        guard let t = state.tires else { return false }
+        return [t.frontLeft, t.frontRight, t.rearLeft, t.rearRight].contains {
+            TireCorner.low($0, minBar: settings?.tireMinBar)
+        }
+    }
+
+    private var tiresVisible: Bool { showTires || tireAlarm }
+    private var stacked: Bool { size >= .xxLarge }
 
     var body: some View {
         VStack(spacing: 10) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 12) {
+            VStack(spacing: 0) {
+                stage
+                    .background {
+                        LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(colorScheme == .dark ? 0.13 : 0.09)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                Button(action: openEnergy) {
                     EnergyPanel(state: state, settings: settings)
-                    CarStagePanel(model: model, state: state, minBar: settings?.tireMinBar, confirm: confirm)
                 }
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    EnergyPanel(state: state, settings: settings)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    CarStagePanel(model: model, state: state, minBar: settings?.tireMinBar, confirm: confirm)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens energy history and electricity costs")
             }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .card(padding: 0, borderTint: tireAlarm ? Theme.alarm : nil)
 
             if !state.openItems.isEmpty {
                 let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -51,9 +65,111 @@ struct VehicleHero: View {
             }
         }
     }
+
+    private var stage: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            VStack(alignment: .leading, spacing: 6) {
+                if let range = state.totalRangeKm ?? state.battery?.rangeKm {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(range.rounded().formatted(.number.precision(.fractionLength(0))))
+                            .font(.system(size: rangeSize, weight: .semibold, design: .rounded))
+                            .tracking(-1.3)
+                            .monospacedDigit()
+                        Text("km").font(.headline).foregroundStyle(Theme.muted)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.60)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Range " + Format.km(range))
+                    Text(state.totalRangeKm == nil || (state.fuel?.rangeKm == nil && range == state.battery?.rangeKm)
+                         ? "Electric range" : "Total range")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, -5)
+                }
+                if let locked = state.locked {
+                    Label(locked ? "Locked" : "Unlocked", systemImage: locked ? "lock.fill" : "lock.open.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(locked ? Color.primary : Theme.warn)
+                        .padding(.top, 6)
+                }
+                if tireAlarm {
+                    Label("Low pressure", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.alarm)
+                        .padding(.vertical, 6)
+                } else {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showTires.toggle() }
+                    } label: {
+                        Label(showTires ? "Car view" : "Tires", systemImage: showTires ? "car.side" : "tirepressure")
+                            .font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.leading, 18)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: stacked ? nil : (tiresVisible ? 154 : 134), alignment: .leading)
+
+            if tiresVisible {
+                CarStagePanel(model: model, state: state, minBar: settings?.tireMinBar, confirm: confirm)
+                    .padding(.trailing, 14).padding(.vertical, 10)
+                    .padding(.leading, stacked ? 14 : 0)
+            } else {
+                VehicleArtwork(openings: state.openings)
+                    .frame(maxWidth: .infinity)
+                    .padding(.leading, stacked ? 0 : -38)
+                    .padding(.trailing, stacked ? 0 : -12)
+                    .padding(.bottom, stacked ? 4 : 0)
+            }
+        }
+    }
 }
 
-/// Right half of the 50/50 hero: nose-up overhead S05 with natural 4-corner PSI and tactile roof lock control.
+/// Transparent panels from the S05 asset set are aligned on the same 750 x 500 canvas.
+private struct VehicleArtwork: View {
+    let openings: ServiceState.Openings?
+
+    private var layers: [String] {
+        var parts: [String] = []
+        var outlines: [String] = []
+        func door(_ side: String, _ open: Bool?, _ window: Bool?) {
+            if window != true { parts.append((open == true ? "openDoor-" : "") + "windows" + side + "0") }
+            parts.append(side + (open == true ? "1" : "0"))
+            if open == true { outlines.append(side + "0-outline") }
+        }
+        let d = openings?.doors
+        let w = openings?.windows
+        door("RB", d?.rearRight, w?.rearRight)
+        door("RF", d?.passenger, w?.frontRight)
+        if openings?.trunk != true { parts.append("trunk0") }
+        parts.append("car1")
+        if openings?.trunk == true { parts.append("trunk1") }
+        parts.append(openings?.hood == true ? "hood1" : "hood0")
+        door("LB", d?.rearLeft, w?.rearLeft)
+        door("LF", d?.driver, w?.frontLeft)
+        return parts + outlines
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(layers, id: \.self) { part in
+                Image("S05-" + part).resizable().scaledToFit()
+            }
+        }
+        .aspectRatio(1.5, contentMode: .fit)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Tire view: nose-up overhead S05 with natural 4-corner PSI and tactile roof lock control.
 /// CarTop.png has nose pointing left; rotating +90° clockwise points the nose up (left tires on left, right on right).
 struct CarStagePanel: View {
     @Bindable var model: CarModel
@@ -68,75 +184,41 @@ struct CarStagePanel: View {
     private var locked: Bool? { state.locked }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: locked == false ? "lock.open.fill" : "lock.fill")
-                    .font(.caption.weight(.semibold))
-                Text(locked == true ? "Locked" : (locked == false ? "Unlocked" : "Access"))
-                    .font(.caption.weight(.semibold))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(locked == false ? Theme.warn : Theme.muted)
-            .padding(.horizontal, 2)
+        ZStack {
+            Image("CarTop")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: carLength, height: carBeam)
+                .rotationEffect(.degrees(90))
+                .frame(width: carBeam, height: carLength)
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
+                    radius: colorScheme == .dark ? 12 : 8,
+                    y: 4
+                )
+                .accessibilityHidden(true)
 
-            Spacer(minLength: 0)
+            lockBadge
+                .offset(y: 10)
 
-            ZStack {
-                Ellipse()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                (locked == false ? Theme.warn : Color.accentColor)
-                                    .opacity(colorScheme == .dark ? 0.16 : 0.08),
-                                .clear,
-                            ],
-                            center: .center,
-                            startRadius: 6,
-                            endRadius: 80
-                        )
-                    )
-                    .frame(width: 118, height: 174)
-
-                Image("CarTop")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: carLength, height: carBeam)
-                    .rotationEffect(.degrees(90))
-                    .frame(width: carBeam, height: carLength)
-                    .shadow(
-                        color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
-                        radius: colorScheme == .dark ? 12 : 8,
-                        y: 4
-                    )
-                    .accessibilityHidden(true)
-
-                lockBadge
-                    .offset(y: 10)
-
-                if let t = state.tires {
-                    VStack {
-                        HStack(alignment: .top, spacing: 0) {
-                            TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
-                            Spacer(minLength: 0)
-                            TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
-                        }
+            if let t = state.tires {
+                VStack {
+                    HStack(alignment: .top, spacing: 0) {
+                        TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
                         Spacer(minLength: 0)
-                        HStack(alignment: .bottom, spacing: 0) {
-                            TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
-                            Spacer(minLength: 0)
-                            TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
-                        }
+                        TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
                     }
-                    .padding(.vertical, 4)
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
+                        Spacer(minLength: 0)
+                        TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
+                    }
                 }
+                .padding(.vertical, 4)
             }
-            .frame(maxWidth: .infinity, minHeight: carLength + 10)
-
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 12)
-        .card(padding: 0, borderTint: locked == false ? Theme.warn : nil)
+        .frame(maxWidth: .infinity, minHeight: carLength + 10)
     }
 
     private var lockBadge: some View {
@@ -187,7 +269,9 @@ struct TireCorner: View {
     let minBar: Double?
     let alignment: HorizontalAlignment
 
-    private var alarm: Bool {
+    private var alarm: Bool { Self.low(tire, minBar: minBar) }
+
+    static func low(_ tire: ServiceState.Tires.Tire?, minBar: Double?) -> Bool {
         if tire?.alarm == true { return true }
         if let bar = tire?.bar, let minBar {
             return Format.psiValue(bar: bar) < Format.psiValue(bar: minBar)
@@ -204,14 +288,14 @@ struct TireCorner: View {
             HStack(spacing: 2) {
                 if alarm && alignment == .leading {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.caption2.bold())
                 }
                 Text("psi")
                     .font(.caption2.weight(alarm ? .semibold : .medium))
                     .foregroundStyle(alarm ? Theme.alarm : Theme.muted)
                 if alarm && alignment == .trailing {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.caption2.bold())
                 }
             }
         }

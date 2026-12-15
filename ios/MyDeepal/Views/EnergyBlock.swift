@@ -4,22 +4,42 @@ import SwiftUI
 /// Quiet inline freshness and sleep/power readout tucked directly under the navigation title.
 struct StatusLine: View {
     let state: ServiceState
+    let openEnergy: () -> Void
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let stale = Format.isStale(state.updatedAt, now: context.date)
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(dotColor(stale: stale))
-                    .frame(width: 7, height: 7)
-                Text(text(now: context.date, stale: stale))
-                    .lineLimit(2)
-                Spacer(minLength: 0)
+            let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(dotColor(stale: stale))
+                        .frame(width: 7, height: 7)
+                    Text(text(now: context.date, stale: stale))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                if let km = state.odometerKm {
+                    Button(action: openEnergy) {
+                        HStack(spacing: 5) {
+                            Text("ODO").font(.caption2.weight(.bold))
+                            Text(km.formatted(.number.precision(.fractionLength(0...1))) + " km")
+                        }
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.muted)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Odometer, " + Format.km(km))
+                    .accessibilityHint("Opens distance and energy history")
+                }
             }
             .font(.footnote.weight(.medium))
             .foregroundStyle(stale ? Theme.warn : Theme.muted)
             .padding(.horizontal, 2)
-            .accessibilityElement(children: .combine)
+            .padding(.vertical, size >= .xxLarge ? 0 : -7)
         }
     }
 
@@ -39,169 +59,79 @@ struct StatusLine: View {
     }
 }
 
-/// Left half of the 50/50 hero: EV battery, charging pace, fuel tank, and combined range.
+/// Battery and petrol always have separate gauges and units.
 struct EnergyPanel: View {
     let state: ServiceState
     let settings: ServiceSettings?
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let b = state.battery
-        let batteryLow = !state.isPlugged && (b?.percent ?? 100) <= Double(settings?.lowBatteryPercent ?? 20)
-
-        VStack(alignment: .leading, spacing: 10) {
-            // Top section: Electric battery & live charging
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    Image(systemName: state.isCharging ? "bolt.fill" : "bolt")
-                        .font(.caption.weight(.semibold))
-                    Text(state.isCharging ? "Charging" : "Electric")
-                        .font(.caption.weight(.semibold))
+        let low = !state.isPlugged && (b?.percent ?? 100) <= Double(settings?.lowBatteryPercent ?? 20)
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 22))
+        VStack(spacing: 14) {
+            layout {
+                gauge("Electric", symbol: "bolt.fill", percent: b?.percent, km: b?.rangeKm,
+                      tint: low ? Theme.warn : (state.isCharging ? Theme.charging : .accentColor))
+                if let fuel = state.fuel, fuel.percent != nil || fuel.rangeKm != nil {
+                    let lowFuel = (fuel.percent ?? 100) <= Double(settings?.lowFuelPercent ?? 15)
+                    gauge("Fuel", symbol: "fuelpump.fill", percent: fuel.percent, km: fuel.rangeKm,
+                          tint: lowFuel ? Theme.warn : Theme.muted)
                 }
-                .foregroundStyle(batteryLow ? Theme.warn : (state.isCharging ? Theme.charging : Theme.muted))
-
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(b?.percent.map { String(Int($0.rounded())) } ?? "–")
-                        .font(.system(.largeTitle, weight: .bold))
-                        .monospacedDigit()
-                        .tracking(-0.8)
-                    Text("%")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(Theme.muted)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-
-                LevelBar(
-                    fraction: b?.percent.map { $0 / 100 },
-                    color: batteryLow ? Theme.warn : (state.isCharging ? Theme.charging : Color.accentColor),
-                    height: 7
-                )
-
-                if let km = b?.rangeKm {
-                    Text("\(Format.km(km)) electric")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(batteryLow ? Theme.warn : Theme.muted)
-                        .monospacedDigit()
-                }
-
+            }
+            if state.isPlugged {
+                HairlineDivider()
                 if state.isCharging {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(chargePaceLine(b))
-                            .font(.caption.weight(.semibold))
+                    layout {
+                        Label(pace, systemImage: "bolt.circle.fill")
                             .foregroundStyle(Theme.charging)
-                            .monospacedDigit()
                         if let minutes = b?.minutesToFull {
-                            TimelineView(.periodic(from: .now, by: 60)) { context in
-                                Text("\(Format.duration(minutes: minutes)) · \(Format.fullAt(minutes: minutes, now: context.date))")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.muted)
-                                    .monospacedDigit()
-                            }
+                            let at = Format.fullAt(minutes: minutes, now: state.updatedDate ?? .now)
+                            Text("\(Format.duration(minutes: minutes)) · \(at)")
+                                .foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .accessibilityLabel("\(Format.spokenDuration(minutes: minutes)) to full, at \(at)")
                         }
                     }
-                    .padding(.top, 2)
-                } else if state.isPlugged {
-                    Text(Format.chargeStateWords(b))
-                        .font(.caption.weight(.medium))
+                } else {
+                    Label(Format.chargeStateWords(b), systemImage: "powerplug.fill")
                         .foregroundStyle(Theme.muted)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(batterySpoken)
-
-            Spacer(minLength: 4)
-
-            if let fuel = state.fuel, let percent = fuel.percent {
-                fuelSection(fuel, percent)
-            } else if let total = state.totalRangeKm {
-                HairlineDivider()
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Range")
-                        .font(.caption)
-                        .foregroundStyle(Theme.muted)
-                    Spacer(minLength: 4)
-                    Text(Format.km(total))
-                        .font(.subheadline.weight(.bold))
-                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .card(padding: 14)
+        .font(.footnote.weight(.medium))
+        .monospacedDigit()
+        .padding(16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
-    private func fuelSection(_ fuel: ServiceState.Fuel, _ percent: Double) -> some View {
-        let low = percent <= Double(settings?.lowFuelPercent ?? 15)
-        return VStack(alignment: .leading, spacing: 6) {
-            HairlineDivider()
-                .padding(.bottom, 2)
-
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "fuelpump.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(low ? Theme.warn : Theme.muted)
-                Text("Fuel")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(low ? Theme.warn : Theme.muted)
-                Spacer(minLength: 4)
-                Text(Format.percent(percent))
-                    .font(.subheadline.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(low ? Theme.warn : Color.primary)
-            }
-
-            LevelBar(
-                fraction: percent / 100,
-                color: low ? Theme.warn : Color.primary.opacity(0.38),
-                height: 5
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let km = fuel.rangeKm {
-                    Text("\(Format.km(km)) fuel")
-                        .font(.caption)
-                        .foregroundStyle(low ? Theme.warn : Theme.muted)
-                        .monospacedDigit()
-                }
-                if let total = state.totalRangeKm {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("Total")
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                        Spacer(minLength: 4)
-                        Text(Format.km(total))
-                            .font(.subheadline.weight(.bold))
-                            .monospacedDigit()
-                    }
-                    .padding(.top, 2)
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "Fuel \(Int(percent.rounded())) percent"
-                + (fuel.rangeKm.map { ", \(Int($0.rounded())) kilometres" } ?? "")
-                + (state.totalRangeKm.map { ", \(Int($0.rounded())) kilometres total range" } ?? "")
-        )
+    private var pace: String {
+        let mode = state.battery?.chargeState == .chargingDC ? " DC" : (state.battery?.chargeState == .chargingAC ? " AC" : "")
+        let current = state.battery?.currentA.map { " · " + Format.amps($0) } ?? ""
+        return "Charging\(mode)" + current
     }
 
-    private func chargePaceLine(_ b: ServiceState.Battery?) -> String {
-        let mode: String = switch b?.chargeState {
-        case .chargingDC: "DC"
-        case .chargingAC: "AC"
-        default: "Charging"
+    private func gauge(_ title: String, symbol: String, percent: Double?, km: Double?, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).foregroundStyle(tint)
+                Text(title).foregroundStyle(Theme.muted)
+            }
+            .font(.caption.weight(.semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(percent.map(Format.percent) ?? "–")
+                    .font(.system(.title2, design: .rounded, weight: .semibold))
+                Spacer(minLength: 0)
+                if let km {
+                    Text(Format.km(km)).foregroundStyle(Theme.muted)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            LevelBar(fraction: percent.map { $0 / 100 }, color: tint, height: 6)
         }
-        if let amps = b?.currentA { return "\(mode) · \(Format.amps(amps))" }
-        return Format.chargeStateWords(b)
-    }
-
-    private var batterySpoken: String {
-        guard let b = state.battery, let percent = b.percent else { return "Battery unknown" }
-        var text = "Battery \(Int(percent.rounded())) percent. \(Format.chargeStateWords(b))."
-        if let km = b.rangeKm { text += " \(Int(km.rounded())) kilometres electric." }
-        if state.isCharging {
-            if let amps = b.currentA { text += " \(Format.amps(amps).replacingOccurrences(of: " A", with: " amps"))." }
-            if let minutes = b.minutesToFull { text += " \(Format.spokenDuration(minutes: minutes)) to full." }
-        }
-        return text
+        .frame(maxWidth: .infinity)
     }
 }

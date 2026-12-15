@@ -12,6 +12,7 @@ struct Confirmation: Identifiable {
 
 struct MainView: View {
     @Bindable var model: CarModel
+    let openEnergy: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSettings = false
@@ -121,12 +122,12 @@ struct MainView: View {
                 notice("The service could not read the car yet", detail: last, symbol: "exclamationmark.triangle.fill")
             }
             if state.hasReading {
-                StatusLine(state: state)
-                VehicleHero(model: model, state: state, settings: model.settings, confirm: { confirmation = $0 }).id("tires")
+                StatusLine(state: state, openEnergy: openEnergy)
+                VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: { confirmation = $0 }).id("tires")
+                WarningsCard(state: state)
                 ActionsRow(model: model, state: state, confirm: { confirmation = $0 }).id("actions")
                 if state.supports(.climate) { ClimateCard(model: model, state: state).id("climate") }
                 SeatsCard(model: model, state: state).id("comfort")
-                WarningsCard(state: state)
                 AlertsCard(model: model).id("alerts")
             } else {
                 neverRead(state)

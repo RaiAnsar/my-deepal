@@ -1,9 +1,9 @@
 import DeepalKit
 import SwiftUI
 
-/// The two sections of the app, on the bottom bar: the car over the cloud, and diagnostics over the OBD dongle.
+/// Vehicle controls, energy history and the nearby OBD dongle.
 struct RootView: View {
-    enum Section: Hashable { case car, diagnostics }
+    enum Section: Hashable { case car, energy, diagnostics }
 
     @Bindable var model: CarModel
     @Bindable var diagnostics: DiagnosticsModel
@@ -13,10 +13,20 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $selection) {
             Tab("Car", systemImage: "car.side.fill", value: Section.car) {
-                MainView(model: model)
+                MainView(model: model) { selection = .energy }
+            }
+            Tab("Energy", systemImage: "bolt.fill", value: Section.energy) {
+                EnergyView(model: model)
             }
             Tab("Diagnostics", systemImage: "engine.combustion.fill", value: Section.diagnostics) {
                 DiagnosticsView(model: diagnostics)
+            }
+        }
+        .task(id: scenePhase == .active && model.isConfigured && selection != .diagnostics) {
+            guard scenePhase == .active, model.isConfigured, selection != .diagnostics else { return }
+            while !Task.isCancelled {
+                await model.energy.refresh()
+                do { try await Task.sleep(for: .seconds(120)) } catch { return }
             }
         }
         .onChange(of: selection, initial: true) { _, _ in syncDiagnostics() }
@@ -34,9 +44,12 @@ struct RootView: View {
 
     private static var firstSection: Section {
         #if DEBUG
-        // Screenshots: -fixtureTab diagnostics opens on the second tab.
+        // Screenshots: -fixtureTab diagnostics opens on the diagnostics tab.
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-fixtureTab"), i + 1 < args.count, args[i + 1] == "diagnostics" { return .diagnostics }
+        if let i = args.firstIndex(of: "-fixtureTab"), i + 1 < args.count {
+            if args[i + 1] == "diagnostics" { return .diagnostics }
+            if args[i + 1] == "energy" { return .energy }
+        }
         #endif
         return .car
     }
