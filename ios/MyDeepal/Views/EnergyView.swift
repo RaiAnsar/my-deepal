@@ -63,6 +63,31 @@ struct EnergyView: View {
                     if !model.isConfigured {
                         ContentUnavailableView("Set up your car", systemImage: "car.side", description: Text("Add your service in Car settings to load energy history."))
                     } else {
+                        if let battery = model.state?.battery {
+                            NavigationLink { ChargingView(model: model) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "bolt.car.fill").font(.title2).foregroundStyle(Color.accentColor)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Charging").font(.headline)
+                                        Text(Format.chargeStateWords(battery)).font(.subheadline).foregroundStyle(Theme.muted)
+                                        Text((model.loadError == nil ? "" : "Saved · ") + Format.updatedAgo(model.state?.updatedAt))
+                                            .font(.caption)
+                                            .foregroundStyle(model.loadError != nil || Format.isStale(model.state?.updatedAt) ? Theme.warn : Theme.muted)
+                                    }
+                                    Spacer()
+                                    if let limit = battery.limitPercent {
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text("Limit \(limit)%").font(.subheadline)
+                                            if battery.limitReportedAt != model.state?.updatedAt || battery.limitReportedAt == nil {
+                                                Text(battery.limitReportedAt.map { Format.updatedAgo($0) } ?? "Time unknown")
+                                                    .font(.caption).foregroundStyle(Theme.muted)
+                                            }
+                                        }
+                                    }
+                                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted)
+                                }.card(padding: 14)
+                            }.buttonStyle(.plain)
+                        }
                         controls
                         if let error = energy.error {
                             VStack(alignment: .leading, spacing: 6) {

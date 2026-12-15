@@ -19,7 +19,7 @@ public struct EnergyReading: Codable, Equatable, Sendable {
     }
 
     var date: Date { Date(timeIntervalSince1970: TimeInterval(t)) }
-    var connected: Bool { charge == .plugged || charge?.isCharging == true }
+    var connected: Bool { charge == .plugged || charge == .scheduled || charge?.isCharging == true }
     var level: Double? { percent.flatMap { (0...100).contains($0) ? $0 : nil } }
     var odo: Double? { odometerKm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
 }

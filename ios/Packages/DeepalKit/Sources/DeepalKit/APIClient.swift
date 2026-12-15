@@ -111,9 +111,16 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/login/request", body: Body(email: email), rejectsErrorBody: true)
     }
 
-    public func verifyLogin(code: String) async throws -> ServiceState {
-        struct Body: Encodable { var code: String }
-        return try await send("POST", "v1/login/verify", body: Body(code: code), rejectsErrorBody: true)
+    public func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
+        struct Body: Encodable { var email: String; var region: AccountRegion }
+        let ack: Ack = try await send("POST", "v1/login/request", body: Body(email: email, region: region), rejectsErrorBody: true)
+        guard let id = ack.challenge, !id.isEmpty else { throw APIError.service(message: "Update your service to use regional sign-in.") }
+        return id
+    }
+
+    public func verifyLogin(code: String, challenge: String? = nil) async throws -> ServiceState {
+        struct Body: Encodable { var code: String; var challenge: String? }
+        return try await send("POST", "v1/login/verify", body: Body(code: code, challenge: challenge), timeout: 60, rejectsErrorBody: true)
     }
 
     /// POST /v1/poll: re-read the car without waking it.
@@ -126,6 +133,7 @@ public struct APIClient: Sendable {
     struct Ack: Decodable {
         var ok: Bool?
         var push: Bool?
+        var challenge: String?
     }
 
     private struct ErrorBody: Decodable {

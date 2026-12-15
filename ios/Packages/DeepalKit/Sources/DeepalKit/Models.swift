@@ -13,6 +13,7 @@ public enum SessionStatus: String, Codable, Sendable, Equatable {
 }
 
 public enum ChargeState: String, Codable, Sendable, Equatable {
+    case scheduled
     case unplugged
     case plugged
     case chargingAC = "charging_ac"
@@ -27,10 +28,21 @@ public enum ChargeState: String, Codable, Sendable, Equatable {
     public var isCharging: Bool { self == .chargingAC || self == .chargingDC }
 }
 
+public struct AccountRegion: Codable, Sendable, Equatable {
+    public var country: String
+    public var environment: String
+
+    public init(country: String, environment: String) {
+        self.country = country
+        self.environment = environment
+    }
+}
+
 // MARK: - State
 
 /// GET /v1/state. Every field is optional: the car part is absent before the first read and any leaf can be null.
 public struct ServiceState: Codable, Sendable, Equatable {
+    public var region: AccountRegion?
     public var session: SessionStatus?
     public var lastError: String?
     public var push: Bool?
@@ -75,6 +87,7 @@ public struct ServiceState: Codable, Sendable, Equatable {
         public var seatVent: Sides?
         public var steeringHeat: Bool?
         public var chargeLimit: Bool?
+        public var chargeSchedule: Bool?
         public var fuel: Bool?
 
         public init() {}
@@ -90,7 +103,20 @@ public struct ServiceState: Codable, Sendable, Equatable {
         }
     }
 
+    public struct ChargeSchedule: Codable, Sendable, Equatable {
+        public var reportedAt: Int?
+        public var enabled: Bool?
+        public var editable: Bool?
+        public var revision: String?
+        public var start: String?
+        public var end: String?
+        public var timeZone: String?
+    }
+
     public struct Battery: Codable, Sendable, Equatable {
+        public var schedule: ChargeSchedule?
+        public var limitPercent: Int?
+        public var limitReportedAt: Int?
         public var percent: Double?
         public var rangeKm: Double?
         public var chargeState: ChargeState?
@@ -129,6 +155,9 @@ public struct ServiceState: Codable, Sendable, Equatable {
     }
 
     public struct Climate: Codable, Sendable, Equatable {
+        public var confirmedRequestId: String?
+        public var failedRequestId: String?
+        public var reportedAt: Int?
         public var on: Bool?
         public var targetC: Double?
         public var insideC: Double?

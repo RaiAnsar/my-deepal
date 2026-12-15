@@ -41,7 +41,10 @@ final class CarModel {
     @ObservationIgnored private var api: (any ServiceAPI)?
     @ObservationIgnored private var store: ConfigStore { AppEnvironment.store }
     @ObservationIgnored private var toastTask: Task<Void, Never>?
-    @ObservationIgnored private var targetTask: Task<Void, Never>?
+    private(set) var climateRequest: ClimateRequest?
+    private(set) var stopQueued = false
+    private(set) var climateIssue: String?
+    @ObservationIgnored private var climateRefresh: Task<Void, Never>?
     @ObservationIgnored private var followUpTask: Task<Void, Never>?
     @ObservationIgnored private var settingsTask: Task<Void, Never>?
     @ObservationIgnored private var pendingPatch: SettingsPatch?
@@ -74,6 +77,11 @@ final class CarModel {
 
     /// After the address or token changed in Settings.
     func reconfigure() async {
+        stopQueued = false
+        climateRequest = nil
+        climateIssue = nil
+        climateRefresh?.cancel()
+        targetEdited = false
         configure()
         onConfigChanged?()
         Task { await energy.refresh(force: true) }
@@ -160,6 +168,16 @@ final class CarModel {
 
     private func apply(_ fresh: ServiceState) {
         state = fresh
+        if let id = climateRequest?.id, !isBusy("climate"), fresh.climate?.failedRequestId == id {
+            climateRequest = nil
+            climateIssue = "Climate request failed. Check the car."
+            climateRefresh?.cancel()
+        }
+        if let request = climateRequest, !isBusy("climate"), request.confirmed(by: fresh.climate) {
+            climateRequest = nil
+            climateIssue = nil
+            climateRefresh?.cancel()
+        }
         syncTarget(from: fresh)
         if !AppEnvironment.isFixtureMode, let data = try? JSONEncoder().encode(fresh) {
             store.saveState(json: data)
@@ -195,14 +213,17 @@ final class CarModel {
             busy.remove(key)
             optimistic[key] = nil
         }
+        let config = store.config
         do {
             let response = try await api.command(command, waitSeconds: wait)
+            guard config == store.config else { return nil }
+            if command.type == "climate" { climateRequest?.id = response.climateRequestId }
             if let newState = response.state { apply(newState) }
             let text = response.summary(for: command)
             let ok = response.isDone || response.isPending
             showToast(text, isError: !ok)
             if response.error == .pinRequired { pinPrompt = true }
-            if response.isPending || command == .refresh && response.isDone { scheduleFollowUp() }
+            if command.type != "climate" && (response.isPending || (["refresh", "chargeLimit", "chargeSchedule"].contains(command.type) && response.isDone)) { scheduleFollowUp() }
             return (text, ok)
         } catch is CancellationError {
             return nil
@@ -225,30 +246,59 @@ final class CarModel {
         }
     }
 
+    /// Temperature changes only edit the draft. Only Start, Apply or Stop can send a command.
+    func chooseTemperature(_ temperature: Int) {
+        targetEdited = true
+        targetC = temperature
+    }
+
     func setClimate(on: Bool) async {
-        await run(.climate(on: on, tempC: on ? targetC : nil), key: "climate", showing: on ? 1 : 0)
+        if isBusy("climate") {
+            if !on && climateRequest?.on == true { stopQueued = true }
+            return
+        }
+        guard climateRequest == nil || (!on && climateRequest?.on == true) else { return }
+        climateRefresh?.cancel()
+        climateIssue = nil
+        let config = store.config
+        climateRequest = ClimateRequest(on: on)
+        let reply = await run(.climate(on: on, tempC: on ? targetC : nil), key: "climate", wait: 6)
+        guard config == store.config, let request = climateRequest else { return }
+        if stopQueued {
+            stopQueued = false
+            climateRequest = nil
+            await setClimate(on: false)
+            return
+        }
+        guard reply?.ok == true else {
+            climateRequest = nil
+            climateIssue = reply?.text ?? "Request interrupted. Check the car."
+            return
+        }
+        guard request.id != nil else {
+            climateRequest = nil
+            climateIssue = "Request sent. Update the Worker to verify climate changes."
+            scheduleFollowUp()
+            return
+        }
+        if request.confirmed(by: state?.climate) {
+            climateRequest = nil
+            return
+        }
+        climateRefresh = Task { [weak self] in
+            for delay in [5, 6, 10, 15, 25] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, self?.climateRequest == request else { return }
+                await self?.load()
+            }
+            guard !Task.isCancelled, self?.climateRequest == request else { return }
+            self?.climateRequest = nil
+            self?.climateIssue = on ? "Start unconfirmed. Check the car." : "Stop unconfirmed. Check the car."
+        }
     }
 
     func setSteeringHeat(on: Bool) async {
         await run(.steeringHeat(on: on), key: "steering", showing: on ? 1 : 0)
-    }
-
-    func preset(_ tempC: Int) async {
-        targetEdited = true
-        targetC = tempC
-        await run(.climate(on: true, tempC: tempC), key: "preset")
-    }
-
-    /// The stepper moved. If the climate is already running, send the new target after a short pause.
-    func targetChanged() {
-        targetEdited = true
-        guard state?.climate?.on == true else { return }
-        targetTask?.cancel()
-        targetTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.2))
-            guard !Task.isCancelled, let self else { return }
-            await self.run(.climate(on: true, tempC: self.targetC), key: "climate")
-        }
     }
 
     func setSeat(driver: Int? = nil, passenger: Int? = nil) async {
@@ -257,10 +307,6 @@ final class CarModel {
 
     func setSeatVent(driver: Int? = nil, passenger: Int? = nil) async {
         await run(.seatVent(driver: driver, passenger: passenger), key: driver != nil ? "vent.driver" : "vent.passenger", showing: driver ?? passenger)
-    }
-
-    func setChargeLimit(percent: Int) async -> (text: String, ok: Bool)? {
-        await run(.chargeLimit(percent: percent), key: "chargeLimit")
     }
 
     // MARK: Toasts
@@ -316,14 +362,14 @@ final class CarModel {
 
     // MARK: Sign-in
 
-    func requestLoginCode(email: String) async throws {
+    func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
         guard let api else { throw APIError.notConfigured }
-        try await api.requestLoginCode(email: email)
+        return try await api.requestLoginCode(email: email, region: region)
     }
 
-    func verifyLogin(code: String) async throws {
+    func verifyLogin(code: String, challenge: String?) async throws {
         guard let api else { throw APIError.notConfigured }
-        let fresh = try await api.verifyLogin(code: code)
+        let fresh = try await api.verifyLogin(code: code, challenge: challenge)
         apply(fresh)
         loadError = nil
         showToast("Signed in to the car.")

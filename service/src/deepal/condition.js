@@ -9,10 +9,10 @@
 const CHARGE_TIME_SENTINEL = 8191;
 const MAX_CHARGE_CURRENT_A = 600;
 
-// S05 ChrgSts: 0 not charging, 1 AC connected, 2 DC connected, 3 AC charging, 4 DC charging.
-const CHARGE_STATES = [0, 1, 2, 3, 4];
+// S05 ChrgSts: 0 not charging, 1 AC connected, 2 DC connected, 3 AC charging, 4 DC charging, 5 stopped, 8 scheduled.
+const CHARGE_STATES = [0, 1, 2, 3, 4, 5, 8];
 const CHARGING_STATES = new Set([3, 4]);
-const AC_GUN_STATES = new Set([1, 3]);
+const AC_GUN_STATES = new Set([1, 3, 8]);
 const DC_GUN_STATES = new Set([2, 4]);
 
 function asInt(value) {
@@ -306,7 +306,7 @@ function parseCondition(raw) {
     chargeCurrentA: cleanChargeCurrent(charge.chargeCurrent),
     remainingChargeTimeMin: remainingChargeTime,
     chargeLimitPercent: asInt(charge.maxSocPercent),
-    climateOn: hvac.acStatus === null || hvac.acStatus === undefined ? null : asInt(hvac.acStatus) !== 0,
+    climateOn: asInt(hvac.acStatus) === null ? null : asInt(hvac.acStatus) !== 0,
     targetTemperatureC: tenths(hvac.remoteTemp),
     insideTemperatureC: tenths(hvac.insideTemp),
     outsideTemperatureC: tenths(hvac.outsideTemp),

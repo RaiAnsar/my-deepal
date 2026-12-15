@@ -89,6 +89,8 @@ enum ChargingStyle {
     static func title(_ phase: String) -> String {
         switch phase {
         case "complete": "Fully charged"
+        case "limit": "Charge limit reached"
+        case "scheduled": "Waiting for schedule"
         case "interrupted": "Charging stopped"
         default: "Charging"
         }
@@ -102,6 +104,8 @@ struct ChargingTime: View {
     var body: some View {
         switch state.phase {
         case "complete": Text("Full")
+        case "limit": Text("At limit")
+        case "scheduled": Text("Waiting")
         case "interrupted": Text("Stopped")
         default:
             if let m = state.minutesToFull {

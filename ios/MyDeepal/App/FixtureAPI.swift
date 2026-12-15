@@ -66,6 +66,15 @@ actor FixtureAPI: ServiceAPI {
             state.keyBatteryLow = true
         default: break
         }
+        state.climate?.reportedAt = state.updatedAt
+        state.region = AccountRegion(country: "PK", environment: "release_ase")
+        if variant == "charging" {
+            state.capabilities?.chargeLimit = true
+            state.capabilities?.chargeSchedule = true
+            state.battery?.limitPercent = 85
+            state.battery?.schedule = try? JSONDecoder().decode(ServiceState.ChargeSchedule.self,
+                from: Data(#"{"enabled":false,"editable":true,"revision":"fixture"}"#.utf8))
+        }
         current = state
         currentSettings = load("settings", as: ServiceSettings.self) ?? .defaults
     }
@@ -79,6 +88,7 @@ actor FixtureAPI: ServiceAPI {
         try? await Task.sleep(for: .milliseconds(600))
         switch command {
         case let .climate(on, tempC):
+            current.climate?.reportedAt = Int(Date().timeIntervalSince1970) + 1
             current.climate?.on = on
             if let tempC { current.climate?.targetC = Double(tempC) }
         case let .lock(locked): current.locked = locked
@@ -95,9 +105,16 @@ actor FixtureAPI: ServiceAPI {
             if let driver { current.comfort?.seatVent?.driver = driver }
             if let passenger { current.comfort?.seatVent?.passenger = passenger }
         case let .steeringHeat(on): current.comfort?.steeringWheelHeat = on
-        case .chargeLimit, .flash, .horn, .find, .refresh: break
+        case .chargeSchedule, .chargeLimit, .flash, .horn, .find, .refresh: break
         }
-        return CommandResponse(ok: true, result: .success, state: current)
+        var response = CommandResponse(ok: true, result: .success, state: current)
+        if command.type == "climate" {
+            let id = UUID().uuidString
+            current.climate?.confirmedRequestId = id
+            response.climateRequestId = id
+            response.state = current
+        }
+        return response
     }
 
     private var sampleHistory: [EnergyReading]?
@@ -167,8 +184,8 @@ actor FixtureAPI: ServiceAPI {
     }
 
     func setPIN(_ pin: String) async throws { current.hasPin = true }
-    func requestLoginCode(email: String) async throws {}
-    func verifyLogin(code: String) async throws -> ServiceState { current }
+    func requestLoginCode(email: String, region: AccountRegion) async throws -> String { "fixture" }
+    func verifyLogin(code: String, challenge: String?) async throws -> ServiceState { current }
     func registerDevice(token: String, environment: String, liveActivityStartToken: String?) async throws {}
     func registerLiveActivity(token: String, environment: String?) async throws {}
 }

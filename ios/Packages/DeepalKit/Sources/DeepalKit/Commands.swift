@@ -9,7 +9,8 @@ public enum Command: Sendable, Equatable {
     case seatHeat(driver: Int?, passenger: Int?)
     case seatVent(driver: Int?, passenger: Int?)
     case steeringHeat(on: Bool)
-    case chargeLimit(percent: Int)
+    case chargeLimit(percent: Int, experimental: Bool = false)
+    case chargeSchedule(enabled: Bool, start: String?, end: String?, timeZone: String?, revision: String)
     case flash
     case horn
     case find
@@ -25,6 +26,7 @@ public enum Command: Sendable, Equatable {
         case .seatVent: "seatVent"
         case .steeringHeat: "steeringHeat"
         case .chargeLimit: "chargeLimit"
+        case .chargeSchedule: "chargeSchedule"
         case .flash: "flash"
         case .horn: "horn"
         case .find: "find"
@@ -77,7 +79,16 @@ public struct CommandRequest: Encodable, Sendable, Equatable {
             if let passenger { try c.encode(Self.clamp(passenger, Command.seatLevels), forKey: Key("passenger")) }
         case let .steeringHeat(on):
             try c.encode(on, forKey: Key("on"))
-        case let .chargeLimit(percent):
+        case let .chargeSchedule(enabled, start, end, timeZone, revision):
+            try c.encode(enabled, forKey: Key("enabled"))
+            try c.encode(revision, forKey: Key("revision"))
+            if enabled {
+                try c.encodeIfPresent(start, forKey: Key("start"))
+                try c.encodeIfPresent(end, forKey: Key("end"))
+                try c.encodeIfPresent(timeZone, forKey: Key("timeZone"))
+            }
+        case let .chargeLimit(percent, experimental):
+            if experimental { try c.encode(true, forKey: Key("experimental")) }
             try c.encode(Self.clamp(percent, Command.chargeLimitRange), forKey: Key("percent"))
         case .flash, .horn, .find, .refresh:
             break
@@ -124,6 +135,7 @@ public struct CommandResponse: Decodable, Sendable, Equatable {
     public var message: String?
     public var error: CommandErrorCode?
     public var state: ServiceState?
+    public var climateRequestId: String?
 
     public init(ok: Bool, result: CommandResult? = nil, message: String? = nil, error: CommandErrorCode? = nil, state: ServiceState? = nil) {
         self.ok = ok
@@ -133,7 +145,7 @@ public struct CommandResponse: Decodable, Sendable, Equatable {
         self.state = state
     }
 
-    private enum CodingKeys: String, CodingKey { case ok, result, message, error, state }
+    private enum CodingKeys: String, CodingKey { case ok, result, message, error, state, climateRequestId }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,6 +154,7 @@ public struct CommandResponse: Decodable, Sendable, Equatable {
         message = try c.decodeIfPresent(String.self, forKey: .message)
         error = try c.decodeIfPresent(CommandErrorCode.self, forKey: .error)
         state = try c.decodeIfPresent(ServiceState.self, forKey: .state)
+        climateRequestId = try c.decodeIfPresent(String.self, forKey: .climateRequestId)
     }
 
     /// The car did it, or was already there.
@@ -154,15 +167,16 @@ public extension Command {
     var doneText: String {
         switch self {
         case let .climate(on, tempC):
-            if on { return tempC.map { "Climate is on at \($0)°." } ?? "Climate is on." }
-            return "Climate is off."
+            if on { return tempC.map { "Requested climate at \($0)°." } ?? "Climate start requested." }
+            return "Climate stop requested."
         case let .lock(locked): return locked ? "Locked." : "Unlocked."
         case let .windows(open): return open ? "Windows are opening." : "Windows are closing."
         case let .trunk(open): return open ? "Trunk is open." : "Trunk is closed."
         case let .seatHeat(driver, passenger): return Self.seats("heat", driver, passenger)
         case let .seatVent(driver, passenger): return Self.seats("ventilation", driver, passenger)
         case let .steeringHeat(on): return on ? "Steering wheel heat is on." : "Steering wheel heat is off."
-        case let .chargeLimit(percent): return "The car accepted a charge limit of \(percent)%."
+        case .chargeSchedule: return "Schedule request accepted. Check the reported plan."
+        case let .chargeLimit(percent, _): return "The car accepted a charge limit of \(percent)%."
         case .flash: return "Lights flashed."
         case .horn: return "Horn sounded."
         case .find: return "Lights flashing and horn sounding."
@@ -181,7 +195,7 @@ public extension Command {
 
     var alreadyText: String {
         switch self {
-        case let .climate(on, _): return on ? "Climate is already on." : "Climate is already off."
+        case let .climate(on, _): return on ? "Start acknowledged." : "Stop acknowledged."
         case let .lock(locked): return locked ? "Already locked." : "Already unlocked."
         case let .windows(open): return open ? "Windows are already open." : "Windows are already closed."
         case let .trunk(open): return open ? "Trunk is already open." : "Trunk is already closed."
@@ -216,5 +230,21 @@ public extension CommandResponse {
             if let message { return message }
             return ok ? command.doneText : "The car did not do it."
         }
+    }
+}
+
+/// The Worker matches the reading and request using its own clock.
+public struct ClimateRequest: Equatable, Sendable {
+    public let on: Bool
+    public var id: String?
+
+    public init(on: Bool, id: String? = nil) {
+        self.on = on
+        self.id = id
+    }
+
+    public func confirmed(by climate: ServiceState.Climate?) -> Bool {
+        guard let id else { return false }
+        return climate?.confirmedRequestId == id && climate?.on == on
     }
 }

@@ -20,6 +20,7 @@ export function capabilitiesFrom(codes) {
     seatVent: { driver: starts('DriverSeatVentilator', '#driverSeatVent'), passenger: starts('FronSeatVentilation', '#passengerSeatVent') },
     // No list from a car that has it was seen, so the code name is not known: any steering entry counts.
     steeringHeat: list.some(code => code.includes('STEER')),
+    chargeSchedule: has('BatteryChargingPlan', '#chargingScheduleStartTime'),
     chargeLimit: has('BatteryMaxSoc', '#chargeSet'),
     fuel: has('#oilMileage'),
   };

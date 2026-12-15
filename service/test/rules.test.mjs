@@ -114,3 +114,14 @@ test('durations', () => {
   assert.equal(formatDuration(120), '2 h');
   assert.equal(formatDuration(7), '7 min');
 });
+
+test('waiting for the schedule or reaching a custom limit is not a power cut', () => {
+  const next = change(base(), stopped(80));
+  next.battery.chargeState = 'scheduled';
+  assert.deepEqual(ids(evaluate(base(), next, {}, DEFAULT_SETTINGS, NOW)), []);
+  next.battery.chargeState = 'plugged';
+  next.battery.limitPercent = 80;
+  const result = evaluate(base(), next, {}, DEFAULT_SETTINGS, NOW);
+  assert.deepEqual(ids(result), ['charge_complete']);
+  assert.equal(result.alerts[0].title, 'Charge limit reached');
+});

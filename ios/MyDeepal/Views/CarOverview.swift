@@ -133,7 +133,7 @@ struct VehicleHero: View {
 }
 
 /// Transparent panels from the S05 asset set are aligned on the same 750 x 500 canvas.
-private struct VehicleArtwork: View {
+struct VehicleArtwork: View {
     let openings: ServiceState.Openings?
 
     private var layers: [String] {

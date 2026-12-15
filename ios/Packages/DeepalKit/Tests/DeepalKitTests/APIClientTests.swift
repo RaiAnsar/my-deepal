@@ -108,6 +108,18 @@ import Testing
         #expect(bodyObject(of: try #require(rec.last)) == ["pin": "123456"])
     }
 
+    @Test func regionalLoginBindsVerification() async throws {
+        let rec = Recorder()
+        let client = stubClient(body: #"{"ok":true,"challenge":"attempt"}"#, recorder: rec)
+        let region = AccountRegion(country: "PK", environment: "release_ase")
+        let id = try await client.requestLoginCode(email: "a@b.c", region: region)
+        #expect(id == "attempt")
+        #expect(bodyObject(of: try #require(rec.last))?["region"] as? [String:String] == ["country":"PK","environment":"release_ase"])
+        let verify = stubClient(body: #"{"session":"ok"}"#, recorder: rec)
+        _ = try await verify.verifyLogin(code: "123456", challenge: id)
+        #expect(bodyObject(of: try #require(rec.last))?["challenge"] as? String == "attempt")
+    }
+
     @Test func loginFlow() async throws {
         let rec = Recorder()
         let request = stubClient(body: #"{"ok":true}"#, recorder: rec)

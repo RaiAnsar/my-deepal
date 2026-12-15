@@ -5,7 +5,7 @@ import Foundation
 struct ChargingAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var percent: Int
-        /// "charging" | "complete" | "interrupted"
+        /// "charging" | "complete" | "interrupted" | "scheduled" | "limit"
         var phase: String
         var minutesToFull: Int?
         /// Unix seconds when full is expected.

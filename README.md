@@ -1,20 +1,23 @@
 # My Deepal
 
-An open-source, self-hosted native iOS companion app, WidgetKit/Live Activity suite, Siri Shortcuts integration, and Cloudflare Workers backend for **Deepal / Changan** vehicles (tested on the Deepal S05 REEV).
+A self-hosted companion for **Deepal / Changan** vehicles. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android and Safari users can try the mobile dashboard. The reference vehicle is a Deepal S05 REEV in Pakistan.
 
 <p align="center">
-  <img src="docs/screenshots/light.png" alt="My Deepal Light Mode" width="260" />
+  <img src="docs/screenshots/dashboard.png" alt="iPhone dashboard with Start and Stop controls" width="260" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/dark.png" alt="My Deepal Dark Mode" width="260" />
+  <img src="docs/screenshots/charging-management.png" alt="Charge limit and scheduled charging" width="260" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/energy.png" alt="Energy use and estimated cost by day" width="260" />
 </p>
 
-## Highlights
+See the [Android and iPhone community beta guide](docs/COMMUNITY.md) for APK access, Safari installation, account regions, pairing and supported charging controls.
+
+## Native iPhone highlights
 
 - **Vehicle dashboard** — See total range, lock status, odometer, electric and petrol range, charge current and ETA next to an S05 illustration that reflects reported openings. Tap **Tires** for wheel pressures and the roof lock control. Low pressure brings this view up automatically.
 - **Energy** — Explore individual drives and charging visits, daily and weekly totals, distance and estimated electricity costs in your currency. Tap a drive to mark it **EV only**. Tap the odometer or gauges on the dashboard to jump to the log.
 - **Remote Controls** — Lock/unlock, windows, trunk, flash headlights, sound horn, cabin climate (with custom Heat/Cool presets and target temperature stepper), driver & passenger seat heating/ventilation, and steering wheel heating (dynamically filtered by your car's reported capability list).
+- **Charging** — Open **Energy → Charging** to view the reported limit and charging window. Controls depend on the vehicle and gateway. Check the next report after changing a setting.
 - **Home Screen, Lock Screen & Mac Desktop Widgets** — Small Home Screen widget (automatically available on macOS via iPhone Continuity Widgets), Lock Screen circular/rectangular/inline widgets, and a **Charging Live Activity** with Dynamic Island progress.
 - **Siri & Shortcuts** — Built-in App Intents for heating/cooling the cabin, locking/unlocking, closing windows, checking battery/lock status, and finding your car.
 - **Proactive Push Alerts** — Self-hosted Cloudflare Durable Object monitors the car and sends APNs alerts for charging started/completed/interrupted, left unlocked/open past grace period, low tire pressure, warning lights, low battery/fuel, low key-fob battery, and cabin ready.
@@ -47,6 +50,7 @@ Changan accounts allow **one active session at a time** — tokens expire hourly
 
 ```
 .
+├── android/                # Android dashboard wrapper and APK build script
 ├── service/                # Cloudflare Worker + Durable Object (Node.js / ESM)
 │   ├── src/                # HTTP API, Durable Object, alert rules, APNs, Live Activities
 │   ├── src/deepal/         # Changan REST & MQTT 5 client (MIT, from homey-deepal)
@@ -67,16 +71,17 @@ Changan accounts allow **one active session at a time** — tokens expire hourly
 
 ### Prerequisites
 
-- A [Cloudflare](https://dash.cloudflare.com/) account (Workers Paid plan for SQLite-backed Durable Objects) and Node.js 20+
-- Xcode with iOS 26 SDK and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
-- An Apple Developer account (required for installing on a physical iPhone and optional APNs push / Live Activities)
+- A [Cloudflare](https://dash.cloudflare.com/) account and Node.js 22.19 or later. This service uses SQLite-backed Durable Objects, available on the [Workers Free and Paid plans](https://developers.cloudflare.com/durable-objects/platform/pricing/). Usage limits apply.
+- For the native iPhone app only, Xcode with iOS 26 SDK and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
+- Apple signing for native iPhone builds. The Android and Safari clients do not require Xcode or an Apple developer account.
 
 ### 1. Deploy the Companion Service (`service/`)
 
 ```bash
 cd service
-npm install
-cp wrangler.example.jsonc wrangler.jsonc
+npm ci
+cp -n wrangler.example.jsonc wrangler.jsonc
+npx wrangler login
 ```
 
 Edit `service/wrangler.jsonc` with your vehicle's sales `COUNTRY` code (e.g. `NO`, `AU`, `TH`, `PK`, `GB`) and gateway `ENVIRONMENT` (`release_eu`, `release_ase`, etc.), then set your app bearer token and deploy:
@@ -90,7 +95,9 @@ npx wrangler secret put APP_TOKEN
 npx wrangler deploy
 ```
 
-#### Optional: Enable Push Notifications & Charging Live Activities
+Android and Safari users can now [connect to the Worker](docs/COMMUNITY.md#pair-your-car). Keep the Worker address and access token private. Update an existing Worker before updating the phone app so the phone can verify climate changes.
+
+#### Optional push notifications and charging Live Activities
 
 Create an APNs `.p8` key in the Apple Developer portal, then store the four APNs secrets on your Worker:
 
@@ -130,7 +137,7 @@ Select your iPhone as the destination in Xcode and run (`⌘R`).
 
 ### 3. Sign In Once
 
-Open **My Deepal** on your iPhone, tap **Sign in**, and enter the email address registered on your Changan/Deepal account to receive a one-time code.
+Open **My Deepal** on your iPhone, tap **Sign in**, choose the account gateway and sales country, then enter the email address registered on your Changan/Deepal account to receive a one-time code.
 
 > **Important:** Signing in signs out the official manufacturer app on that account because Changan permits only one active login per account. If you want both apps active, share vehicle access to a secondary Changan account and sign My Deepal in with that account.
 
@@ -167,7 +174,8 @@ python3 -m unittest discover -s adb
 ## Security Notes
 
 - **Never commit** `ios/Config/Secrets.xcconfig`, `service/wrangler.jsonc` (if it contains your account ID), `.p8` push keys, or session files. All of these are listed in `.gitignore`.
-- Every endpoint on the Worker (except `GET /v1/health`) requires `Authorization: Bearer <APP_TOKEN>` verified with constant-time SHA-256 comparison (`crypto.subtle.timingSafeEqual`).
+- The static dashboard and `GET /v1/health` are public. Every other API route requires `Authorization: Bearer <APP_TOKEN>` verified with constant-time SHA-256 comparison (`crypto.subtle.timingSafeEqual`).
+- A native build made with your personal service URL and app token contains both values. Keep it private. Distribute only builds with those settings blank.
 - Your Changan OAuth tokens, signing keys, and 6-digit vehicle control PIN remain inside your own Cloudflare Durable Object and are never embedded in the iOS app binary.
 
 ## Disclaimer & Credits

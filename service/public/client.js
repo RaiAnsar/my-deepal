@@ -1,0 +1,234 @@
+'use strict';
+const byId = id => document.getElementById(id);
+const text = (id, value) => { byId(id).textContent = value; };
+const show = (id, visible) => { byId(id).hidden = !visible; };
+const valid = Number.isFinite;
+const metric = (v, suffix) => valid(v) ? v.toLocaleString() + suffix : '—';
+const display = time => time ? time.slice(0, 2) + ':' + time.slice(2) : 'full';
+const states = { scheduled: 'Waiting for schedule', plugged:'Plugged in', unplugged:'Unplugged', charging_ac:'Charging · AC', charging_dc:'Charging · DC' };
+let token, challenge, sample, current, climateRequest, busy = false;
+const sampleHost = location.hostname === 'sample.invalid';
+const accountZone = () => {
+  const offset = -new Date().getTimezoneOffset();
+  const pad = n => String(Math.abs(n)).padStart(2, '0');
+  return 'GMT' + (offset >= 0 ? '+' : '-') + pad(Math.trunc(offset / 60)) + ':' + pad(offset % 60);
+};
+function message(value = '', error = false) {
+  text('status', value);
+  byId('status').classList.toggle('error', error);
+  show('status', !!value);
+}
+function screen(name) {
+  for (const id of ['pair', 'account', 'car']) show(id, name === id);
+  show('exit', name !== 'pair' && !sampleHost);
+}
+async function request(route, body) {
+  const response = await fetch('/v1/' + route, {
+    method: body ? 'POST' : 'GET', redirect:'error', cache:'no-store', credentials:'omit',
+    headers: { Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
+    body: body && JSON.stringify(body), signal: AbortSignal.timeout(70000),
+  });
+  if (response.status === 401) throw new Error('Check your private service token.');
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Check the Worker address and version.');
+  const data = await response.json();
+  if (!response.ok || data.error || data.ok === false) throw new Error(data.message || 'The service declined the request.');
+  return data;
+}
+async function work(action) {
+  if (busy) return;
+  busy = true;
+  message('Connecting…');
+  const controls = [...document.querySelectorAll('button')];
+  controls.forEach(el => { el.disabled = true; });
+  try { await action(); }
+  catch (err) { message(err.message || 'Could not connect. Check the car before retrying.', true); }
+  finally {
+    busy = false;
+    controls.forEach(el => { el.disabled = false; });
+    climateButtons();
+  }
+}
+function form(id, action) {
+  byId(id).onsubmit = event => {
+    event.preventDefault();
+    if (!busy) work(action);
+  };
+}
+function climateButtons() {
+  byId('on').disabled = busy || !!climateRequest;
+  byId('off').disabled = busy || climateRequest?.on === false;
+}
+function climateReport(state) {
+  const c = state.climate || {};
+  const when = c.reportedAt ? new Date(c.reportedAt * 1000).toLocaleString() : 'Time unknown';
+  text('cabin', (c.on == null ? 'Unknown' : c.on ? 'Last on' : 'Last off') + ' · ' + metric(c.insideC, '° inside'));
+  text('on', c.on && (sample || c.reportedAt) ? 'Apply' : 'Start');
+  if (climateRequest && c.failedRequestId === climateRequest.id) {
+    climateRequest = null;
+    message('Climate request failed. Check the car.', true);
+  }
+  if (climateRequest && c.confirmedRequestId === climateRequest.id && c.on === climateRequest.on) climateRequest = null;
+  text('climateReport', sample ? 'Sample reading' : climateRequest ?
+    (climateRequest.on ? 'Start' : 'Stop') + ' sent. Waiting for a new report…' :
+    when + (state.powerOn == null ? '' : state.powerOn ? ' · Power on' : ' · Power off'));
+  climateButtons();
+}
+async function checkClimate(pending) {
+  for (const delay of [5, 6, 10, 15, 25]) {
+    await new Promise(resolve => setTimeout(resolve, delay * 1000));
+    if (climateRequest !== pending || !token) return;
+    if (busy) continue;
+    try {
+      const state = await request('state');
+      if (climateRequest !== pending || !token) return;
+      if (state.session !== 'ok') { render(state); return; }
+      if (!busy) climateReport(state);
+    } catch { /* Keep the last report until the next read. */ }
+  }
+  if (climateRequest === pending) {
+    climateRequest = null;
+    text('climateReport', (pending.on ? 'Start' : 'Stop') + ' unconfirmed. Check the car.');
+    climateButtons();
+  }
+}
+function render(state) {
+  current = state;
+  message();
+  if (!state.region) throw new Error('Update your Worker to enable regional sign-in.');
+  if (state.session !== 'ok') {
+    climateRequest = null;
+    screen('account');
+    byId('gateway').value = state.region.environment;
+    byId('country').value = state.region.country;
+    byId('country').disabled = byId('gateway').disabled = state.session !== 'none';
+    show('login', true);
+    show('verify', false);
+    return;
+  }
+  screen('car');
+  const b = state.battery || {};
+  const c = state.climate || {};
+  const plan = b.schedule;
+  const caps = state.capabilities;
+  text('name', state.vehicle?.name || 'My car');
+  text('updated', sample ? 'Preview · Sample data only' : state.updatedAt ?
+    'Last report · ' + new Date(state.updatedAt * 1000).toLocaleString() : 'Waiting for the first report');
+  text('range', metric(b.rangeKm, ''));
+  text('percent', metric(b.percent, '%'));
+  const gauge = document.querySelector('progress');
+  gauge.hidden = !valid(b.percent);
+  gauge.value = b.percent || 0;
+  text('charging', states[b.chargeState] || 'Charge state unknown');
+  text('odo', metric(state.odometerKm, ' km'));
+  text('fuel', metric(state.fuel?.rangeKm, ' km'));
+  text('lock', state.locked == null ? '—' : state.locked ? 'Locked' : 'Unlocked');
+  show('climate', caps?.climate === true && !!state.updatedAt);
+  climateReport(state);
+  byId('temp').value = Math.min(32, Math.max(18, Math.round(c.targetC || 22)));
+  text('reported', valid(b.limitPercent) ? 'Limit ' + b.limitPercent + '%' : 'Limit unreported');
+  show('limitTime', !!b.limitReportedAt && b.limitReportedAt !== state.updatedAt);
+  if (b.limitReportedAt) text('limitTime', 'Limit reported ' + new Date(b.limitReportedAt * 1000).toLocaleString());
+  show('limitForm', caps?.chargeLimit === true);
+  byId('limit').value = b.limitPercent || 80;
+  byId('limit').oninput();
+  const editable = caps?.chargeSchedule && plan?.editable && plan.revision;
+  text('plan', plan?.enabled ? 'Scheduled · ' + display(plan.start) + ' – ' + display(plan.end) + ' ' + (plan.timeZone || '') :
+    editable ? 'No active schedule' : 'Schedule unavailable. Check the charging screen in your car.');
+  show('planTime', !!plan?.reportedAt);
+  if (plan?.reportedAt) text('planTime', 'Plan reported ' + new Date(plan.reportedAt * 1000).toLocaleString());
+  show('schedule', !!editable);
+  show('window', !plan?.enabled);
+  for (const id of ['start','end']) byId(id).disabled = !!plan?.enabled;
+  text('scheduleAction', plan?.enabled ? 'Remove schedule' : 'Set schedule');
+  text('zone', 'Phone time · ' + accountZone() + '. Check the car’s time zone. Clear End to charge until full.');
+  text('region', state.region.country + ' · ' + [...byId('gateway').options].find(o => o.value === state.region.environment)?.text);
+}
+function preview() {
+  token = undefined;
+  byId('token').value = '';
+  sample = true;
+  if (sampleHost) show('exit', false);
+  render({ session: 'ok', vehicle: { name:'Deepal S05' }, updatedAt:1, region:{environment:'release_ase',country:'PK'},
+    capabilities:{climate:true,chargeSchedule:true,chargeLimit:true}, climate:{on:true,targetC:22,insideC:24},
+    battery:{percent:71,rangeKm:119,chargeState:'charging_ac',limitPercent:90,schedule:{enabled:false,editable:true,revision:'demo'}},
+    odometerKm:4444, fuel:{rangeKm:433}, locked:true });
+}
+byId('exit').onclick = () => {
+  token = challenge = current = undefined;
+  location.reload();
+};
+byId('demo').onclick = preview;
+byId('refresh').onclick = () => work(async () => render(sample ? current : await request('state')));
+form('tokenForm', async () => {
+  token = byId('token').value.trim();
+  byId('token').value = '';
+  render(await request('state'));
+});
+form('login', async () => {
+  const region = { country:byId('country').value.toUpperCase(), environment:byId('gateway').value };
+  const response = await request('login/request', { email:byId('email').value.trim(), region });
+  if (!response.challenge) throw new Error('Update the Worker before continuing.');
+  challenge = response.challenge;
+  show('login', false);
+  show('verify', true);
+  message('Check your email for a one-time code.');
+});
+byId('change').onclick = () => {
+  challenge = null;
+  byId('code').value = '';
+  render(current);
+};
+form('verify', async () => {
+  const code = byId('code').value.trim();
+  byId('code').value = '';
+  render(await request('login/verify', {code, challenge}));
+});
+function ask(prompt, body) {
+  if (sample) { message('Preview only. No command was sent.'); return; }
+  text('prompt', prompt);
+  text('warning', body.type === 'chargeSchedule' && !body.enabled ?
+    'Deleting the plan may start charging immediately.' : 'Send this request to ' + (current.vehicle?.name || 'your car') + '?');
+  message();
+  byId('confirm').showModal();
+  byId('send').onclick = () => {
+    byId('confirm').close();
+    work(async () => {
+      message('Waiting for the car…');
+      const climate = body.type === 'climate' ? { on:body.on } : null;
+      const reply = await request('command', climate ? { ...body, waitSeconds:6 } : body);
+      if (climate) {
+        if (!reply.climateRequestId) {
+          climateRequest = null;
+          if (reply.state?.region) render(reply.state);
+          message('Request sent. Update the Worker to verify climate changes.', true);
+          return;
+        }
+        climate.id = reply.climateRequestId;
+        climateRequest = climate;
+      }
+      if (reply.state) render(reply.state);
+      if (climate) {
+        if (climateRequest === climate) checkClimate(climate);
+        return;
+      }
+      message(reply.result === 'pending' ? 'Sent. Refresh to check the result.' : 'Request accepted. Refresh to check the next report.');
+    });
+  };
+}
+byId('cancel').onclick = () => byId('confirm').close();
+for (let t=18; t<=32; t++) byId('temp').add(new Option(t+'°', t));
+byId('off').onclick = () => ask('Turn climate off?', {type:'climate', on:false});
+byId('on').onclick = () => ask('Set climate to ' + byId('temp').value + '°?', {type:'climate', on:true, tempC:Number(byId('temp').value)});
+byId('limit').oninput = () => text('amount', byId('limit').value + '%');
+form('limitForm', () => ask('Set a ' + byId('limit').value + '% limit?', {type:'chargeLimit', percent:Number(byId('limit').value)}));
+form('schedule', () => {
+  const plan = current.battery.schedule;
+  const start = byId('start').value.replace(':','');
+  const end = byId('end').value.replace(':','') || null;
+  if (!plan.enabled && start === end) throw new Error('Choose different start and end times.');
+  const timeZone = accountZone();
+  ask(plan.enabled ? 'Remove this schedule?' : 'Schedule ' + display(start) + ' – ' + display(end) + ' ' + timeZone + '?',
+    {type:'chargeSchedule', enabled:!plan.enabled, revision:plan.revision, start, end, timeZone});
+});
+text('host', location.hostname);
+if (sampleHost) preview();

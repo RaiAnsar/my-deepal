@@ -127,7 +127,12 @@ final class LiveActivityCoordinator {
             }
         } else {
             let full = Double(fullPercent ?? 99)
-            let phase = (state.battery?.percent ?? 0) >= full ? "complete" : "interrupted"
+            let level = state.battery?.percent ?? 0
+            let phase: String
+            if level >= full { phase = "complete" }
+            else if let limit = state.battery?.limitPercent, level >= Double(limit) { phase = "limit" }
+            else if state.battery?.chargeState == .scheduled { phase = "scheduled" }
+            else { phase = "interrupted" }
             if running.contains(where: { $0.content.state.phase == "charging" }) {
                 let final = ActivityContent(state: Self.contentState(from: state, phase: phase), staleDate: nil)
                 Task { await Self.endAll(final) }

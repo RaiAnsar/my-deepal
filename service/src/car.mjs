@@ -1,5 +1,7 @@
 // The one Durable Object: owns the Changan session, the car's last state, alert memory, devices and settings.
 
+import { regionOf, loginRegion, checkChallenge } from './region.mjs';
+import { planChange, climateSettings, climateReceipt } from './charging.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import DeepalClient from './deepal/DeepalClient.js';
 import { buildState, nextPollDelay, fingerprint, historyReading } from './state.mjs';
@@ -19,6 +21,17 @@ const FUNCTIONS_RETRY_S = 3600;
 
 const seconds = () => Math.floor(Date.now() / 1000);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+async function waitForReply(task, seconds) {
+  let timer;
+  try {
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), clamp(Number(seconds), 0, 55) * 1000);
+    });
+    return await Promise.race([task, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 // A command the PIN gates is an auth error of its own kind; it does not mean the session is gone.
 const sessionGone = err => err instanceof DeepalAuthError && !(err instanceof DeepalCommandAuthError) && !(err instanceof DeepalCommandNotReady);
 
@@ -27,6 +40,7 @@ export class Car extends DurableObject {
     super(ctx, env);
     this.deepal = null;
     this.polling = null;
+    this.busy = new Set();
   }
 
   get store() {
@@ -36,14 +50,14 @@ export class Car extends DurableObject {
   // --- Session ---------------------------------------------------------------
 
   makeClient(session = {}) {
-    return new DeepalClient({
-      country: this.env.COUNTRY,
+    const client = new DeepalClient({
+      ...regionOf(session, this.env),
       language: 'en_US',
-      environment: this.env.ENVIRONMENT,
       session,
-      onSessionChange: next => { this.store.put('session', next); },
+      onSessionChange: next => { if (client === this.deepal) this.store.put('session', next); },
       log: (...args) => console.log('[deepal]', ...args),
     });
+    return client;
   }
 
   async client() {
@@ -56,34 +70,60 @@ export class Car extends DurableObject {
   }
 
   async adopt(client) {
-    this.deepal = client;
+    const saved = await this.store.get('session');
+    loginRegion(client.getSession(), saved, this.env);
+    const previous = await this.store.get('vehicle');
+    const vehicles = await client.getVehicles();
+    const vehicle = previous ? vehicles.find(v => v.carId === previous.carId) : vehicles[0];
+    if (!vehicle?.carId || (saved?.userId && String(saved.userId) !== String(client.userId))) {
+      throw new Error('No matching car. Link the vehicle in the official app or use a separate service for another account.');
+    }
+    // Do not mix a new account with a previous owner's PIN, history or devices.
+    if (!previous && (vehicles.length !== 1 || await this.store.get('state'))) {
+      throw new Error('Use a dedicated service and an account with one linked car.');
+    }
+    await this.polling;
     client.controlPin = (await this.store.get('pin')) || null;
-    await this.store.put('session', client.getSession());
-    await this.store.delete(['vehicle', 'pendingLogin', 'functions']);
+    this.deepal = client;
+    await this.store.put({ session: client.getSession(), vehicle });
+    await this.store.delete(['pendingLogin', 'functions']);
     await this.patchMeta({ session: 'ok', sessionAlerted: false, failures: 0, lastError: null });
     await this.poll();
     return this.getState();
   }
 
-  /** Take over a session that was created elsewhere (the login test on the Mac). */
+  async exclusive(key, work) {
+    if (this.busy.has(key)) throw new Error('An operation is already in progress. Wait for it to finish.');
+    this.busy.add(key);
+    try { return await work(); } finally { this.busy.delete(key); }
+  }
+
   async importSession(session) {
     if (!session || !session.accessToken || !session.refreshToken) return { error: 'bad_session' };
-    return this.adopt(this.makeClient(session));
+    return this.exclusive('login', () => this.adopt(this.makeClient(session)));
   }
 
-  async loginRequest(email) {
-    const client = this.makeClient();
-    await client.requestEmailCode(email);
-    await this.store.put('pendingLogin', { email, session: client.getSession() });
-    return { ok: true };
+  async loginRequest(email, region) {
+    return this.exclusive('login', async () => {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254) throw new Error('Check your email address.');
+      const route = loginRegion(region, await this.store.get('session'), this.env);
+      const client = this.makeClient(route);
+      await client.requestEmailCode(email);
+      const challenge = region === undefined ? undefined : crypto.randomUUID();
+      await this.store.put('pendingLogin', { email, session: client.getSession(), challenge, expiresAt: seconds() + 600 });
+      return { ok: true, challenge };
+    });
   }
 
-  async loginVerify(code) {
-    const pending = await this.store.get('pendingLogin');
-    if (!pending) return { error: 'no_pending_login' };
-    const client = this.makeClient(pending.session);
-    await client.loginWithEmailCode(pending.email, String(code).trim());
-    return this.adopt(client);
+  async loginVerify(code, challenge) {
+    return this.exclusive('login', async () => {
+      const pending = await this.store.get('pendingLogin');
+      if (!pending) return { error: 'no_pending_login' };
+      checkChallenge(pending, challenge, seconds());
+      const client = this.makeClient(pending.session);
+      await client.loginWithEmailCode(pending.email, String(code).trim());
+      return this.adopt(client);
+    });
   }
 
   async vehicle(client) {
@@ -107,7 +147,7 @@ export class Car extends DurableObject {
     const client = await this.client();
     if (!client) return saved;
     const vehicle = await this.vehicle(client);
-    const path = `${client.env.prefix}/intl-app-user/api/vehicle/function-config`;
+    const path = client.paths.functions;
     let failure = 'no answer';
     for (const body of [{ vehicleId: vehicle.carId }, { carId: vehicle.carId }, { vin: vehicle.vin }]) {
       try {
@@ -338,6 +378,7 @@ export class Car extends DurableObject {
   async getState() {
     const [state, vehicle, meta] = await Promise.all([this.store.get('state'), this.store.get('vehicle'), this.meta()]);
     return {
+      region: regionOf(await this.store.get('session'), this.env),
       session: meta.session,
       lastError: meta.lastError || null,
       push: apnsConfigured(this.env),
@@ -347,6 +388,7 @@ export class Car extends DurableObject {
         : null,
       capabilities: await this.capabilities(),
       ...(state || {}),
+      ...climateReceipt(state?.climate, await this.store.get('lastClimate')),
     };
   }
 
@@ -377,6 +419,49 @@ export class Car extends DurableObject {
   }
 
   async command(body = {}) {
+    if (body?.type === 'climate') return this.climateCommand(body);
+    if (!['chargeSchedule', 'chargeLimit'].includes(body?.type)) return this.performCommand(body);
+    if (this.busy.has('battery')) return { ok: false, error: 'failed', message: 'Wait for the previous command to finish.' };
+    this.busy.add('battery');
+    let background;
+    try {
+      return await this.performCommand(body, task => { background = task; });
+    } finally {
+      if (background) this.ctx.waitUntil(background.finally(() => this.busy.delete('battery')));
+      else this.busy.delete('battery');
+    }
+  }
+
+  // Keep exactly one stop behind an outstanding start, including starts from Siri.
+  // The acknowledgement is independent of the slower, read-only status poll.
+  async climateCommand(body) {
+    const previous = this.climateJob;
+    if (previous && (body.on !== false || !previous.on)) {
+      return { ok: false, error: 'failed', message: 'A climate request is already in progress.' };
+    }
+    const job = { on: body.on, id: crypto.randomUUID() };
+    this.climateJob = job;
+    job.done = (async () => {
+      if (previous) await previous.done.catch(() => {});
+      // Only the request actually dispatched may be confirmed, never the wait
+      // in front of it. Store one opaque local ID, never the vendor command ID.
+      const result = await this.performCommand(body, undefined, job);
+      if (!result.ok) await this.store.put('lastClimate', { id:job.id, failed:true });
+      return result;
+    })().finally(() => {
+      if (this.climateJob === job) this.climateJob = null;
+    });
+    const reply = await waitForReply(job.done, body.waitSeconds ?? 45);
+    if (reply) return { ...reply, climateRequestId:job.id };
+    this.ctx.waitUntil(job.done.then(async result => {
+      if (!result.ok && (await this.getSettings()).alerts.command_failed) {
+        await this.notify({ id: 'command_failed', title: 'Climate request failed', body: result.message || 'Check climate in the car.' });
+      }
+    }));
+    return { ok: true, result: 'pending', state: await this.getState(), climateRequestId:job.id };
+  }
+
+  async performCommand(body, onBackground = task => this.ctx.waitUntil(task), climateJob = null) {
     const client = await this.client();
     if (!client) return { ok: false, error: 'not_signed_in' };
     const now = seconds();
@@ -399,10 +484,8 @@ export class Car extends DurableObject {
           return { ok: true, result: woke ? 'success' : 'cooldown', state: await this.getState() };
         }
         case 'climate': {
-          const on = body.on !== false;
-          const fallback = (state && state.climate.targetC) || 22;
-          const tempC = clamp(Number(body.tempC) || fallback, 18, 32);
-          send = () => client.setAirConditioner(id, on, tempC, settings.climateMinutes);
+          const [on, tempC, minutes] = climateSettings(body, state, settings);
+          send = () => client.setAirConditioner(id, on, tempC, minutes);
           if (on) remember = memory => { memory.climateRemote = { startedAt: now, targetC: tempC }; };
           else remember = memory => { memory.climateRemote = null; };
           break;
@@ -425,8 +508,20 @@ export class Car extends DurableObject {
         case 'seatVent':
           send = () => client._signedCommand(client.paths.seatsHeat.replace(/heat$/, 'wind'), id, seatPayload('seats_wind', body));
           break;
+        case 'chargeSchedule': {
+          if (!(await this.capabilities())?.chargeSchedule) {
+            return { ok: false, error: 'unsupported', message: 'This car does not advertise scheduled charging.' };
+          }
+          const snapshot = await client.getRestCondition(id);
+          const change = planChange(snapshot?.raw?.charge, body);
+          send = () => client.setChargePlan(id, change);
+          break;
+        }
         case 'chargeLimit': {
-          const percent = Math.round(Number(body.percent));
+          if (!(await this.capabilities())?.chargeLimit && body.experimental !== true) {
+            return { ok: false, error: 'unsupported', message: 'Charge limits are unconfirmed for this car.' };
+          }
+          const percent = Number.isInteger(body.percent) ? body.percent : null;
           if (!(percent >= 50 && percent <= 100)) return { ok: false, error: 'failed', message: 'The charge limit must be between 50 and 100%.' };
           send = () => client.setChargeLimit(id, percent);
           break;
@@ -451,6 +546,7 @@ export class Car extends DurableObject {
         if (!client.controlPin) return { ok: false, error: 'pin_required' };
         if (!state || now - (state.updatedAt || 0) > STALE_AFTER_S) await this.wake(client, id, 30000);
       }
+      const after = climateJob ? Math.max(seconds(), state?.climate?.reportedAt ?? 0) : null;
       const commandId = await send();
       await this.append('history', { t: now, command: body.type }, MAX_HISTORY);
 
@@ -461,19 +557,33 @@ export class Car extends DurableObject {
           remember(memory);
           await this.store.put('memory', memory);
         }
-        await new Promise(resolve => setTimeout(resolve, 4000));
-        await this.poll();
+        if (climateJob && result.status !== 'failed') {
+          await this.store.put('lastClimate', { id:climateJob.id, on:climateJob.on, after });
+        }
+        const readBack = async () => {
+          await new Promise(resolve => setTimeout(resolve, 4000));
+          // An older poll might predate this command.
+          await this.polling;
+          await this.poll();
+        };
+        if (body.type === 'climate') this.ctx.waitUntil(readBack());
+        else await readBack();
+        if (result.status === 'failed' && body.type === 'climate') {
+          const code = String(result.raw?.resultCode ?? '');
+          const detail = /^-?\d{1,8}$/.test(code) ? ' (' + code + ')' : '';
+          result.message = (result.message || 'The car refused the climate command') + detail;
+        }
         return result;
       })();
-      const waitMs = clamp(Number(body.waitSeconds ?? 45), 0, 55) * 1000;
-      const first = await Promise.race([settle, new Promise(resolve => setTimeout(() => resolve(null), waitMs))]);
+      const first = body.type === 'climate' ? await settle : await waitForReply(settle, body.waitSeconds ?? 45);
       if (!first) {
         // The caller (Siri) could not wait; finish in the background and say so if it fails.
-        this.ctx.waitUntil(settle.then(async result => {
+        const completion = settle.then(async result => {
           if (result.status === 'failed' && (await this.getSettings()).alerts.command_failed) {
             await this.notify({ id: 'command_failed', title: 'The car refused a command', body: result.message || body.type });
           }
-        }, err => console.log('[command]', err.message)));
+        }, err => console.log('[command]', err.message));
+        onBackground(completion);
         return { ok: true, result: 'pending', state: await this.getState() };
       }
       return { ok: first.status !== 'failed', result: first.status, message: first.message, state: await this.getState() };

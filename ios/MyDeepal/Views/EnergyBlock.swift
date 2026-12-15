@@ -53,8 +53,8 @@ struct StatusLine: View {
     private func text(now: Date, stale: Bool) -> String {
         let updated = Format.updatedAgo(state.updatedAt, now: now).capitalizedFirst
         if stale { return updated + " · May be out of date" }
-        if state.powerOn == true { return updated + " · Car is on" }
-        if let awake = state.awake { return updated + (awake ? " · Awake" : " · Sleeping") }
+        if let power = state.powerOn { return updated + (power ? " · Power on" : " · Power off") }
+        if let awake = state.awake { return updated + (awake ? " · Connected" : " · Sleeping") }
         return updated
     }
 }

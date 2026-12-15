@@ -10,7 +10,7 @@ test('Deepal S05 REEV: seats heat and ventilate, no steering wheel heat, no char
     climate: true, lock: true, windows: true, trunk: true, flashHorn: true,
     seatHeat: { driver: true, passenger: true },
     seatVent: { driver: true, passenger: true },
-    steeringHeat: false, chargeLimit: false, fuel: true,
+    steeringHeat: false, chargeLimit: false, chargeSchedule: true, fuel: true,
   });
 });
 

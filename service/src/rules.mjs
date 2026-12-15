@@ -96,6 +96,11 @@ export function evaluate(prev, next, memory = {}, settings = DEFAULT_SETTINGS, n
       if (battery.plugged && battery.percent !== null && battery.percent >= cfg.fullPercent) {
         add('charge_complete', 'Fully charged', `${battery.percent}% · ${rangeLine(next)}`, true);
         mem.interruptedAt = null;
+      } else if (battery.plugged && battery.limitPercent && battery.percent >= battery.limitPercent) {
+        add('charge_complete', 'Charge limit reached', `${battery.percent}% · ${rangeLine(next)}`, true);
+        mem.interruptedAt = null;
+      } else if (battery.chargeState === 'scheduled') {
+        mem.interruptedAt = null;
       } else if (battery.plugged) {
         add('charge_interrupted', `Charging stopped at ${battery.percent}%`, 'Still plugged in. The power may have cut out.', true);
         mem.interruptedAt = now;

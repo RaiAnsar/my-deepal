@@ -14,8 +14,6 @@ struct SettingsView: View {
     @State private var notificationStatus = ""
     @State private var showSignIn = false
     @State private var showRate = false
-    @State private var limitResult: (text: String, ok: Bool)?
-    @AppStorage("chargeLimitPercent") private var chargeLimit = 80
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     private let store = AppEnvironment.store
 
@@ -23,6 +21,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    if model.state?.battery != nil {
+                        NavigationLink { ChargingView(model: model) } label: {
+                            Label("Charging", systemImage: "bolt.car.fill")
+                        }
+                    }
                     Button { showRate = true } label: {
                         LabeledContent {
                             Text(model.energy.log.rate?.currency ?? "Set up")
@@ -55,7 +58,6 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Theme.surface)
                 }
-                chargeLimitSection
                 pinSection
                 accountSection
                 serviceSection
@@ -275,37 +277,6 @@ struct SettingsView: View {
             Text("OBD dongle")
         } footer: {
             Text("Forgetting it clears the saved fault codes and resting voltage. The Diagnostics tab then asks for a dongle again.")
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private var chargeLimitSection: some View {
-        let listed = model.state?.supports(.chargeLimit) == true
-        return Section {
-            Stepper(value: $chargeLimit, in: Command.chargeLimitRange, step: 5) {
-                LabeledContent("Stop charging at", value: "\(chargeLimit)%")
-                    .monospacedDigit()
-            }
-            Button {
-                Task { limitResult = await model.setChargeLimit(percent: chargeLimit) }
-            } label: {
-                HStack {
-                    Text("Send to the car")
-                    Spacer()
-                    if model.isBusy("chargeLimit") { ProgressView() }
-                }
-            }
-            .disabled(model.isBusy("chargeLimit"))
-            if let limitResult {
-                Label(limitResult.text, systemImage: limitResult.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(limitResult.ok ? Theme.charging : Theme.warn)
-            }
-        } header: {
-            Text("Charge limit")
-        } footer: {
-            Text(listed
-                 ? "The car stops charging at this level."
-                 : "Not confirmed for this car. Changan's app does not offer it here, so the car may refuse or ignore it. Check the limit on the car's charging screen afterwards.")
         }
         .listRowBackground(Theme.surface)
     }

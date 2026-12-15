@@ -70,6 +70,8 @@ const buildPaths = (P = DEFAULT_PREFIX) => ({
   sendSmsCode: `${P}/intl-app-auth/api/login/send-auth-code`,
   loginBySmsCode: `${P}/intl-app-auth/api/login/login-by-mobile-code`,
   refreshToken: `${P}/intl-app-auth/api/auth/refresh-token`,
+  functions: `${P}/intl-app-user/api/vehicle/function-config`,
+  charge: `${P}/intl-app-car-control/api/charge`,
   vehicles: `${P}/intl-app-user/api/car/vehicles`,
   condition: `${P}/intl-app-car-condition/api/vehicle/condition`,
   serialNo: `${P}/intl-app-car-control/api/serial-no/get`,
@@ -125,7 +127,7 @@ class DeepalClient {
   constructor({
     country = 'GB', language = 'en_US', environment = 'release_eu', session = {}, onSessionChange = null, log = () => {},
   } = {}) {
-    const env = ENVIRONMENTS[environment];
+    const env = Object.hasOwn(ENVIRONMENTS, environment) && ENVIRONMENTS[environment];
     if (!env) throw new Error(`Unknown environment ${environment}`);
     this.country = country;
     this.language = language;
@@ -213,6 +215,7 @@ class DeepalClient {
     try {
       response = await fetch(url, {
         method: 'POST',
+        redirect: 'error',
         headers: this._headers(),
         body: JSON.stringify(body || {}),
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
@@ -719,6 +722,10 @@ class DeepalClient {
 
   flashHonk(vehicleId, actionType) {
     return this._signedCommand(this.paths.flashingHonking, vehicleId, { command: 'flash_bee', type: actionType });
+  }
+
+  setChargePlan(vehicleId, { path, payload }) {
+    return this._signedCommand(`${this.paths.charge}/${path}`, vehicleId, payload, { serialType: '2' });
   }
 
   setChargeLimit(vehicleId, percent) {

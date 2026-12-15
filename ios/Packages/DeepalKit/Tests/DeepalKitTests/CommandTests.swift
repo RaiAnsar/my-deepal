@@ -15,6 +15,10 @@ import Testing
             (.steeringHeat(on: true), ["type": "steeringHeat", "on": true]),
             (.seatVent(driver: nil, passenger: 1), ["type": "seatVent", "passenger": 1]),
             (.chargeLimit(percent: 80), ["type": "chargeLimit", "percent": 80]),
+            (.chargeSchedule(enabled: true, start: "2300", end: nil, timeZone: "GMT+05:00", revision: "v1"),
+             ["type": "chargeSchedule", "enabled": true, "start": "2300", "timeZone": "GMT+05:00", "revision": "v1"]),
+            (.chargeSchedule(enabled: false, start: "2300", end: "0600", timeZone: "GMT+05:00", revision: "v2"),
+             ["type": "chargeSchedule", "enabled": false, "revision": "v2"]),
             (.flash, ["type": "flash"]),
             (.horn, ["type": "horn"]),
             (.find, ["type": "find"]),
@@ -55,7 +59,7 @@ import Testing
 
     @Test func summariesAreInPlainWords() {
         let climate = Command.climate(on: true, tempC: 26)
-        #expect(CommandResponse(ok: true, result: .success).summary(for: climate) == "Climate is on at 26°.")
+        #expect(CommandResponse(ok: true, result: .success).summary(for: climate) == "Requested climate at 26°.")
         #expect(CommandResponse(ok: true, result: .alreadyDone).summary(for: .lock(locked: true)) == "Already locked.")
         #expect(CommandResponse(ok: true, result: .pending).summary(for: .find) == "Sent. The car is still answering.")
         #expect(CommandResponse(ok: false, result: .cooldown, message: "Woken 2 min ago").summary(for: .refresh) == "Woken 2 min ago")
@@ -66,6 +70,22 @@ import Testing
         #expect(Command.seatHeat(driver: 2, passenger: 0).doneText == "Driver seat heat at level 2, passenger seat heat off.")
         #expect(Command.seatVent(driver: 1, passenger: nil).doneText == "Driver seat ventilation at level 1.")
         #expect(Command.chargeLimit(percent: 80).doneText == "The car accepted a charge limit of 80%.")
+    }
+
+    @Test func stoppingRequiresANewerClimateReading() throws {
+        let stop = ClimateRequest(on: false, id: "stop")
+        var reading = try JSONDecoder().decode(ServiceState.Climate.self, from: Data(#"{"on":false,"reportedAt":99}"#.utf8))
+        #expect(!stop.confirmed(by: reading))
+        reading.confirmedRequestId = "older"
+        #expect(!stop.confirmed(by: reading))
+        reading.confirmedRequestId = "stop"
+        #expect(stop.confirmed(by: reading))
+        reading.on = true
+        #expect(!stop.confirmed(by: reading))
+        reading.on = nil
+        #expect(!stop.confirmed(by: reading))
+        #expect(!stop.confirmed(by: nil))
+        #expect(CommandResponse(ok: true, result: .success).summary(for: .climate(on: false, tempC: nil)) == "Climate stop requested.")
     }
 
     @Test func aCommandTheCarLacksSaysSo() throws {

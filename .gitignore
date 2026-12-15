@@ -46,3 +46,10 @@ obd/*.log
 # Private, read-only head-unit snapshots
 /dumps/
 /adb/__pycache__/
+
+# Android release output and signing material
+/android/build/
+*.jks
+*.keystore
+*.apk
+*.apk.idsig

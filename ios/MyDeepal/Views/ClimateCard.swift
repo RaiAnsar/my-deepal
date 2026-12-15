@@ -1,142 +1,123 @@
 import DeepalKit
 import SwiftUI
 
-/// Single-surface climate module: power toggle, live cabin temps, unified target pill stepper, and Heat/Cool presets.
 struct ClimateCard: View {
     @Bindable var model: CarModel
     let state: ServiceState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-
     @Environment(\.dynamicTypeSize) private var size
 
-    private var isOn: Bool {
-        if let v = model.optimistic["climate"] { return v == 1 }
-        return state.climate?.on ?? false
+    private var pending: Bool { model.climateRequest != nil }
+    private var stopping: Bool { model.stopQueued || model.climateRequest?.on == false }
+    private var current: Bool {
+        model.climateIssue == nil && model.loadError == nil && state.climate?.reportedAt != nil &&
+            !Format.isStale(state.climate?.reportedAt)
+    }
+    private var reportedOn: Bool { current && state.climate?.on == true }
+    private var status: String {
+        if model.stopQueued { return "Stop queued" }
+        if let request = model.climateRequest {
+            return request.on ? "Starting…" : "Stopping…"
+        }
+        guard let on = state.climate?.on else { return "Unknown" }
+        if !current {
+            return on ? "Last on" : "Last off"
+        }
+        return on ? "On" : "Off"
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        let foreground: Color = colorScheme == .dark ? Theme.ground : .white
+        VStack(alignment: .leading, spacing: 10) {
             layout {
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await model.setClimate(on: !isOn) }
-                    } label: {
-                        let activeForeground: Color = colorScheme == .dark ? Theme.ground : .white
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(isOn ? Color.accentColor : Theme.well)
-                            if model.isBusy("climate") {
-                                ProgressView().tint(isOn ? activeForeground : nil)
-                            } else {
-                                Image(systemName: "fan.fill")
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(isOn ? activeForeground : Color.primary)
-                                    .symbolEffect(.rotate, isActive: isOn && !reduceMotion)
-                            }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if pending {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "fan.fill")
+                                .foregroundStyle(reportedOn ? Color.accentColor : Theme.muted)
+                                .symbolEffect(.rotate, isActive: reportedOn && !reduceMotion)
+                                .accessibilityHidden(true)
                         }
-                        .frame(width: 50, height: 50)
+                        Text("Climate").font(.headline)
+                        Text(status)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(pending || reportedOn ? Color.accentColor : Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(PressableStyle())
-                    .disabled(model.isBusy("climate"))
-                    .accessibilityLabel("Climate")
-                    .accessibilityValue(isOn ? "On" : "Off")
-                    .accessibilityHint(isOn ? "Turns the climate off" : "Turns the climate on at \(model.targetC) degrees")
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("Climate")
-                                .font(.headline)
-                            Text(isOn ? "On" : "Off")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(isOn ? Color.accentColor : Theme.muted)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(
-                                    isOn ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12) : Theme.well,
-                                    in: .capsule
-                                )
-                        }
-                        if let temps {
-                            Text(temps)
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.muted)
-                                .lineLimit(2)
-                                .monospacedDigit()
-                        }
+                    if let cabin = state.climate?.insideC {
+                        Text("Cabin \(Format.degrees(cabin))").font(.subheadline).foregroundStyle(Theme.muted)
                     }
-                    .accessibilityElement(children: .combine)
-
-                    Spacer(minLength: 4)
                 }
-
-                TargetStepper(value: $model.targetC, range: Command.temperatureRange, active: isOn)
-                    .onChange(of: model.targetC) { model.targetChanged() }
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                TargetStepper(value: Binding(get: { model.targetC }, set: model.chooseTemperature),
+                              range: Command.temperatureRange, active: !pending)
+                    .disabled(pending)
             }
 
             layout {
-                preset(
-                    "Heat \(model.presets.heat)°",
-                    symbol: "flame.fill",
-                    color: Theme.heat,
-                    selected: isOn && model.targetC == model.presets.heat
-                ) {
-                    await model.preset(model.presets.heat)
-                }
-                preset(
-                    "Cool \(model.presets.cool)°",
-                    symbol: "snowflake",
-                    color: Theme.cool,
-                    selected: isOn && model.targetC == model.presets.cool
-                ) {
-                    await model.preset(model.presets.cool)
-                }
+                preset("Heat", temperature: model.presets.heat, symbol: "flame.fill", color: Theme.heat)
+                preset("Cool", temperature: model.presets.cool, symbol: "snowflake", color: Theme.cool)
             }
-            .disabled(model.isBusy("preset"))
+            .disabled(pending)
+
+            layout {
+                Button { Task { await model.setClimate(on: true) } } label: {
+                    Label((reportedOn ? "Apply " : "Start ") + "\(model.targetC)°", systemImage: reportedOn ? "checkmark" : "play.fill")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(foreground)
+                        .background(Color.accentColor, in: .rect(cornerRadius: Theme.controlRadius))
+                }
+                .disabled(pending)
+                .opacity(pending ? 0.5 : 1)
+                .accessibilityHint("Sends this temperature to the car and turns climate on.")
+                Button { Task { await model.setClimate(on: false) } } label: {
+                    Label("Stop", systemImage: "power")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(Theme.alarm)
+                        .background(Theme.alarm.opacity(0.11), in: .rect(cornerRadius: Theme.controlRadius))
+                }
+                .accessibilityLabel("Stop climate")
+                .accessibilityHint("Sends only a climate off request, even if the last reading is old.")
+                .disabled(stopping)
+                .opacity(stopping ? 0.6 : 1)
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(PressableStyle())
+
+            if let issue = model.climateIssue {
+                Label(issue, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.warn)
+            } else if pending {
+                Text(model.stopQueued ? "Stop will follow the start request." : "Waiting for a new climate report from the car.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            } else if let timestamp = state.climate?.reportedAt, timestamp != state.updatedAt {
+                Text("Climate " + Format.updatedAgo(timestamp)).font(.footnote).foregroundStyle(Theme.muted)
+            }
         }
-        .card(padding: 15, borderTint: isOn ? Color.accentColor : nil)
+        .card(padding: 15, borderTint: reportedOn ? Color.accentColor : nil)
     }
 
-    private var temps: String? {
-        var parts: [String] = []
-        if let inside = state.climate?.insideC { parts.append("In \(Format.degrees(inside))") }
-        if let outside = state.climate?.outsideC { parts.append("Out \(Format.degrees(outside))") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func preset(
-        _ title: String,
-        symbol: String,
-        color: Color,
-        selected: Bool,
-        action: @escaping () async -> Void
-    ) -> some View {
+    private func preset(_ title: String, temperature: Int, symbol: String, color: Color) -> some View {
+        let selected = model.targetC == temperature
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        return Button {
-            Task { await action() }
-        } label: {
+        return Button { model.chooseTemperature(temperature) } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .foregroundStyle(color)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .monospacedDigit()
+                Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
+                Text("\(title) \(temperature)°").monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(selected ? color : Color.primary)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(
-                selected ? color.opacity(colorScheme == .dark ? 0.20 : 0.12) : Theme.well,
-                in: shape
-            )
-            .overlay {
-                if selected {
-                    shape.strokeBorder(color.opacity(0.38), lineWidth: 0.8)
-                }
-            }
+            .background(selected ? color.opacity(0.12) : Theme.well, in: shape)
+            .overlay { if selected { shape.strokeBorder(color.opacity(0.38), lineWidth: 0.8) } }
         }
         .buttonStyle(PressableStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint("Selects a temperature. Tap Start or Apply to send it.")
     }
 }
 

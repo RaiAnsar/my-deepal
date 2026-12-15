@@ -40,6 +40,12 @@ export function activityStep(state, activity, fullPercent, now) {
   if (percent !== null && percent >= fullPercent) {
     return { action: 'end', phase: 'complete', dismissAt: now + COMPLETE_LINGER_S, activity: null };
   }
+  if (state.battery.limitPercent && percent >= state.battery.limitPercent) {
+    return { action: 'end', phase: 'limit', dismissAt: now + COMPLETE_LINGER_S, activity: null };
+  }
+  if (state.battery.chargeState === 'scheduled') {
+    return { action: 'end', phase: 'scheduled', dismissAt: now, activity: null };
+  }
   if (activity.phase !== 'interrupted') {
     return { action: 'update', phase: 'interrupted', activity: { ...activity, phase: 'interrupted', interruptedAt: now, sent: { percent, minutesToFull: null, phase: 'interrupted' } } };
   }

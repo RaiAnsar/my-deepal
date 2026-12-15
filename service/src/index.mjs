@@ -44,8 +44,8 @@ export default {
         case 'PUT /v1/settings': return json(await car.putSettings(body));
         case 'PUT /v1/pin': return json(await car.setPin(body.pin));
         case 'PUT /v1/session': return json(await car.importSession(body));
-        case 'POST /v1/login/request': return json(await car.loginRequest(String(body.email || '')));
-        case 'POST /v1/login/verify': return json(await car.loginVerify(body.code));
+        case 'POST /v1/login/request': return json(await car.loginRequest(String(body.email || '').trim(), body.region));
+        case 'POST /v1/login/verify': return json(await car.loginVerify(body.code, body.challenge));
         default: return json({ error: 'not_found' }, 404);
       }
     } catch (err) {

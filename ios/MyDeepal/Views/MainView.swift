@@ -16,6 +16,7 @@ struct MainView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSettings = false
+    @State private var showCharging = false
     @State private var showSignIn = false
     @State private var confirmation: Confirmation?
 
@@ -41,7 +42,7 @@ struct MainView: View {
                     let args = ProcessInfo.processInfo.arguments
                     if let s = args.firstIndex(of: "-fixtureSheet"), s + 1 < args.count {
                         try? await Task.sleep(for: .seconds(1))
-                        if args[s + 1] == "settings" { showSettings = true } else { showSignIn = true }
+                        if args[s + 1] == "charging" { showCharging = true } else if args[s + 1] == "settings" { showSettings = true } else { showSignIn = true }
                     }
                     guard let i = args.firstIndex(of: "-fixtureScroll"), i + 1 < args.count else { return }
                     try? await Task.sleep(for: .seconds(1.5))
@@ -49,6 +50,7 @@ struct MainView: View {
                 }
                 #endif
             }
+            .navigationDestination(isPresented: $showCharging) { ChargingView(model: model) }
             .navigationTitle(model.vehicleName)
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {

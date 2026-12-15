@@ -86,6 +86,7 @@ public enum Format {
         switch b.chargeState {
         case .chargingAC: return "Charging on AC"
         case .chargingDC: return "Fast charging on DC"
+        case .scheduled: return "Waiting for scheduled charging"
         case .plugged: return (b.percent ?? 0) >= 100 ? "Fully charged" : "Plugged in, not charging"
         case .unplugged: return "Not plugged in"
         case .unknown, .none:

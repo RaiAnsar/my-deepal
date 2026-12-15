@@ -7,7 +7,17 @@ struct SignInView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var code = ""
-    @State private var codeSent = false
+    @State private var challenge: String?
+    @State private var country = "PK"
+    @State private var gateway = "release_ase"
+    private var codeSent: Bool { challenge != nil }
+    private var paired: Bool { model.state?.session == .ok || model.state?.session == .expired }
+    private static let countries = Locale.Region.isoRegions.map(\.identifier).filter { $0.count == 2 }
+        .sorted { countryName($0) < countryName($1) }
+    private static func countryName(_ code: String) -> String {
+        Locale.current.localizedString(forRegionCode: code) ?? code
+    }
+    @State private var initialized = false
     @State private var working = false
     @State private var errorText: String?
     @FocusState private var focus: Field?
@@ -38,6 +48,28 @@ struct SignInView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .listRowBackground(Theme.surface)
+
+                Section {
+                    Picker("Gateway", selection: $gateway) {
+                        Text("Asia · Singapore").tag("release_ase")
+                        Text("Asia · Changan Connect").tag("release_ase_connect")
+                        Text("Europe").tag("release_eu")
+                        Text("Latin America").tag("release_znm")
+                    }
+                    Picker("Sales country", selection: $country) {
+                        ForEach(Self.countries, id: \.self) { code in
+                            Text(Self.countryName(code)).tag(code)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                } header: {
+                    Text("Account region")
+                } footer: {
+                    Text(paired ? "This service is paired with the original account region." :
+                         "Use the country where your car account was registered. For Pakistan, choose Asia · Singapore. New owner? Create your account and link one vehicle in the official app first.")
+                }
+                .disabled(codeSent || working || paired)
                 .listRowBackground(Theme.surface)
 
                 Section {
@@ -81,12 +113,12 @@ struct SignInView: View {
                             }
                         }
                         .disabled(code.trimmingCharacters(in: .whitespaces).count < 4 || working)
-                        Button("Use a different email") {
-                            codeSent = false
+                        Button("Change sign-in details") {
+                            challenge = nil
                             code = ""
                             errorText = nil
                             focus = .email
-                        }
+                        }.disabled(working)
                     } header: {
                         Text("Code from your email")
                     }
@@ -106,8 +138,16 @@ struct SignInView: View {
             .navigationTitle("Sign in")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear { focus = .email }
+            .onChange(of: model.state?.region, initial: true) { _, _ in syncRegion() }
+            .onChange(of: paired) { _, _ in syncRegion() }
         }
+    }
+
+    private func syncRegion() {
+        guard let region = model.state?.region, paired || !initialized else { return }
+        country = region.country
+        gateway = region.environment
+        initialized = true
     }
 
     private func sendCode() async {
@@ -116,8 +156,11 @@ struct SignInView: View {
         errorText = nil
         defer { working = false }
         do {
-            try await model.requestLoginCode(email: email.trimmingCharacters(in: .whitespaces))
-            codeSent = true
+            guard let original = model.state?.region else {
+                throw APIError.service(message: "Update your Worker before signing in with a region.")
+            }
+            challenge = try await model.requestLoginCode(email: email.trimmingCharacters(in: .whitespaces),
+                                                         region: paired ? original : AccountRegion(country: country, environment: gateway))
             focus = .code
         } catch {
             errorText = CarModel.words(error)
@@ -125,11 +168,12 @@ struct SignInView: View {
     }
 
     private func verify() async {
+        guard !working, let challenge else { return }
         working = true
         errorText = nil
         defer { working = false }
         do {
-            try await model.verifyLogin(code: code.trimmingCharacters(in: .whitespaces))
+            try await model.verifyLogin(code: code.trimmingCharacters(in: .whitespaces), challenge: challenge)
             dismiss()
         } catch {
             errorText = CarModel.words(error)

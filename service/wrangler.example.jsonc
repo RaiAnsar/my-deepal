@@ -8,6 +8,7 @@
   // "account_id": "your-cloudflare-account-id",
   "workers_dev": true,
   "preview_urls": false,
+  "assets": { "directory": "./public" },
   "durable_objects": { "bindings": [{ "name": "CAR", "class_name": "Car" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Car"] }],
   "observability": { "enabled": true },

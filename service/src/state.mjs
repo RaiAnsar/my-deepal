@@ -1,6 +1,8 @@
 // Turns the client's readings into the one state object the app and the alert rules use.
 
-const CHARGE_STATES = { 0: 'unplugged', 1: 'plugged', 2: 'plugged', 3: 'charging_ac', 4: 'charging_dc' };
+import { chargePlan } from './charging.mjs';
+
+const CHARGE_STATES = { 0: 'unplugged', 1: 'plugged', 2: 'plugged', 3: 'charging_ac', 4: 'charging_dc', 5: 'plugged', 8: 'scheduled' };
 const AWAKE_WINDOW_S = 180;
 // Below this the car is not taking charge, whatever its status code says.
 const MIN_CHARGE_A = 0.5;
@@ -64,11 +66,17 @@ export function buildState({ live, rest, prev, now }) {
   const code = chargeCode(live) ?? chargeCode(rest);
   const percent = pick(main.socPercent, prev && prev.battery.percent);
   const current = pick(main.chargeCurrentA);
-  let chargeState = code === null ? (prev ? prev.battery.chargeState : null) : CHARGE_STATES[code];
-  if (code !== null && code >= 3 && !takingCharge(percent, current, prev)) chargeState = 'plugged';
+  let chargeState = code === null ? (prev ? prev.battery.chargeState : null) : (CHARGE_STATES[code] ?? null);
+  if ((code === 3 || code === 4) && !takingCharge(percent, current, prev)) chargeState = 'plugged';
   const charging = chargeState === null ? null : chargeState.startsWith('charging');
   const plugged = chargeState === null ? pick(main.chargerConnected) : chargeState !== 'unplugged';
 
+  const limitSource = rest?.chargeLimitPercent != null ? rest : live?.chargeLimitPercent != null ? live : null;
+  const limit = limitSource?.chargeLimitPercent ?? (!rest ? prev?.battery?.limitPercent : null);
+  const limitReportedAt = limitSource ? limitSource.lastUpdated ?? now : prev?.battery?.limitReportedAt;
+  const schedule = rest ? chargePlan(rest.raw?.charge) : prev?.battery?.schedule;
+  if (schedule && rest) schedule.reportedAt = rest.lastUpdated ?? now;
+  const climateSource = typeof live?.climateOn === 'boolean' ? live : typeof rest?.climateOn === 'boolean' ? rest : null;
   const liveRaw = (live && live.raw) || {};
   const fuelRaw = liveRaw.fuel || {};
   const seatRaw = liveRaw.seat || {};
@@ -94,6 +102,8 @@ export function buildState({ live, rest, prev, now }) {
     battery: {
       percent,
       rangeKm: batteryRange,
+      ...(Number.isInteger(limit) && limit >= 50 && limit <= 100 ? { limitPercent: limit, limitReportedAt } : {}),
+      ...(schedule ? { schedule } : {}),
       chargeState,
       charging,
       plugged,
@@ -110,7 +120,8 @@ export function buildState({ live, rest, prev, now }) {
       hood: main.hoodOpen,
     },
     climate: {
-      on: pick(live && live.climateOn, live ? null : prev && prev.climate.on),
+      on: pick(climateSource?.climateOn, live ? null : prev?.climate?.on),
+      reportedAt: climateSource ? climateSource.lastUpdated ?? null : live ? null : prev?.climate?.reportedAt ?? null,
       targetC: pick(main.targetTemperatureC, prev && prev.climate.targetC),
       insideC,
       outsideC: pick(main.outsideTemperatureC),
