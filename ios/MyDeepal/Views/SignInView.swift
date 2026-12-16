@@ -9,12 +9,14 @@ struct SignInView: View {
     @State private var consent = false
     @State private var hasEarlierRecords = false
     @State private var confirmRemoval = false
-    private var ready: Bool { email.contains("@") && !working && (!ConfigStore.isCommunity || consent) }
+    private var ready: Bool { !country.isEmpty && email.contains("@") && !working && (!ConfigStore.isCommunity || consent) }
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var code = ""
     @State private var challenge: String?
-    @State private var country = "PK"
+    @State private var country = ConfigStore.isCommunity ? "" : "PK"
+    private static let latin: Set<String> = ["BR","CL","CO","CR","EC","MX","PE"]
+    private var digits: String { code.filter { !$0.isWhitespace && $0 != "-" } }
     @State private var gateway = "release_ase"
     private var codeSent: Bool { challenge != nil }
     private var paired: Bool { model.state?.session == .ok || model.state?.session == .expired }
@@ -62,23 +64,30 @@ struct SignInView: View {
                 .listRowBackground(Theme.surface)
 
                 Section {
+                    Picker("Sales country", selection: $country) {
+                        if country.isEmpty { Text("Choose country").tag("") }
+                        ForEach(Self.countries, id: \.self) { code in
+                            Text(Self.countryName(code)).tag(code)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .onChange(of: country) { _, value in
+                        guard !paired && !codeSent else { return }
+                        if Self.latin.contains(value) { gateway = "release_znm" }
+                        else if ["PK","AU"].contains(value) { gateway = "release_ase" }
+                        else if gateway == "release_znm" { gateway = "release_eu" }
+                    }
                     Picker("Gateway", selection: $gateway) {
                         Text("Asia · Singapore").tag("release_ase")
                         Text("Asia · Changan Connect").tag("release_ase_connect")
                         Text("Europe").tag("release_eu")
                         Text("Latin America").tag("release_znm")
                     }
-                    Picker("Sales country", selection: $country) {
-                        ForEach(Self.countries, id: \.self) { code in
-                            Text(Self.countryName(code)).tag(code)
-                        }
-                    }
-                    .pickerStyle(.navigationLink)
                 } header: {
                     Text("Account region")
                 } footer: {
                     Text(paired ? "This service is paired with the original account region." :
-                         "Use the country where your car account was registered. For Pakistan, choose Asia · Singapore. New owner? Create your account and link one vehicle in the official app first.")
+                         "Use the country where your car account was registered. Colombia uses Latin America. Pakistan uses Asia · Singapore. New owner? Create your account and link one vehicle in the official app first.")
                 }
                 .disabled(codeSent || working || paired)
                 .listRowBackground(Theme.surface)
@@ -130,7 +139,8 @@ struct SignInView: View {
                                 if working { ProgressView() }
                             }
                         }
-                        .disabled(code.trimmingCharacters(in: .whitespaces).count < 4 || working)
+                        .disabled(!(4...8).contains(digits.count) || working)
+                        Button("Send a new code") { Task { await sendCode() } }.disabled(!ready)
                         Button("Change sign-in details") {
                             challenge = nil
                             code = ""
@@ -196,6 +206,10 @@ struct SignInView: View {
 
     private func sendCode() async {
         guard ready else { return }
+        if !paired && Self.latin.contains(country) && gateway != "release_znm" {
+            errorText = "Choose Latin America for this registered country."
+            return
+        }
         working = true
         errorText = nil
         defer { working = false }
@@ -206,6 +220,7 @@ struct SignInView: View {
             }
             challenge = try await model.requestLoginCode(email: email.trimmingCharacters(in: .whitespaces),
                                                          region: paired ? original : chosen)
+            code = ""
             focus = .code
         } catch {
             errorText = CarModel.words(error)
@@ -218,7 +233,7 @@ struct SignInView: View {
         errorText = nil
         defer { working = false }
         do {
-            try await model.verifyLogin(code: code.trimmingCharacters(in: .whitespaces), challenge: challenge)
+            try await model.verifyLogin(code: digits, challenge: challenge)
             if !onboarding { dismiss() }
         } catch {
             errorText = CarModel.words(error)

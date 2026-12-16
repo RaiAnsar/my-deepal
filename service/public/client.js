@@ -10,6 +10,23 @@ let token, challenge, sample, current, climateRequest, busy = false;
 const hosted = location.hostname === 'deepal.raiansar.workers.dev' ||
   (['localhost','127.0.0.1'].includes(location.hostname) && location.search === '?hosted');
 let binding;
+const latin = new Set(['BR','CL','CO','CR','EC','MX','PE']);
+const country = byId('country'), gateway = byId('gateway');
+const names = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(undefined,{type:'region',fallback:'none'}) : null;
+const countries = [];
+for (let i = 0; i < 26*26; i++) {
+  const iso = String.fromCharCode(65 + Math.floor(i/26),65 + i%26);
+  const name = names?.of(iso);
+  if (!names || (name && iso !== 'ZZ')) countries.push([iso,name ? name+' ('+iso+')' : iso]);
+}
+country.add(new Option('Select country',''));
+countries.sort((a,b) => a[1].localeCompare(b[1])).forEach(([iso,name]) => country.add(new Option(name,iso)));
+country.onchange = () => {
+  if (latin.has(country.value)) gateway.value = 'release_znm';
+  else if (['PK','AU'].includes(country.value)) gateway.value = 'release_ase';
+  else if (gateway.value === 'release_znm') gateway.value = 'release_eu';
+};
+let lastSend = 0;
 const sampleHost = location.hostname === 'sample.invalid';
 const accountZone = () => {
   const offset = -new Date().getTimezoneOffset();
@@ -174,7 +191,7 @@ function signIn() {
   token = binding = climateRequest = challenge = undefined;
   byId('code').value = byId('email').value = '';
   byId('consent').checked = false;
-  render({session:'none',region:{environment:'release_ase',country:'PK'}});
+  render({session:'none',region:{environment:'release_ase',country:''}});
 }
 byId('exit').onclick = () => {
   if (hosted && !sample) {
@@ -198,23 +215,41 @@ form('tokenForm', async () => {
   byId('token').value = '';
   render(await request('state'));
 });
-form('login', async () => {
+async function sendCode() {
   const region = { country:byId('country').value.toUpperCase(), environment:byId('gateway').value };
-  const response = await request('login/request', { email:byId('email').value.trim(), region });
+  if (latin.has(region.country) && region.environment !== 'release_znm') throw new Error('Select Latin America for this country.');
+  const email = byId('email').value.trim();
+  const response = await request('login/request', { email, region });
   if (!response.challenge) throw new Error('Update the Worker before continuing.');
   challenge = response.challenge;
+  lastSend = Date.now();
+  country.value = region.country;
+  gateway.value = response.region?.environment || region.environment;
+  byId('email').value = email;
+  byId('code').value = '';
+  text('destination', email + ' · ' + country.value + ' · ' + gateway.selectedOptions[0].text + '. Use only the newest code.');
   show('sample', false);
   show('login', false);
   show('verify', true);
   message('Check your email for a one-time code.');
-});
+  byId('code').focus();
+}
+form('login', sendCode);
+byId('resend').onclick = () => {
+  const wait = Math.ceil((lastSend + 60000 - Date.now()) / 1000);
+  if (wait > 0) return message('You can request a new code in '+wait+' seconds.');
+  work(sendCode);
+};
 byId('change').onclick = () => {
   challenge = null;
   byId('code').value = '';
-  render(current);
+  show('login',true);
+  show('verify',false);
+  message();
 };
 form('verify', async () => {
-  const code = byId('code').value.trim();
+  const code = byId('code').value.replace(/[\s-]/g,'');
+  if (!/^\d{4,8}$/.test(code)) throw new Error('Enter the digits from your email code.');
   byId('code').value = '';
   const result = await request('login/verify', {code, challenge});
   byId('email').value = '';

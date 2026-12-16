@@ -1,3 +1,4 @@
+import { DeepalAPIError } from '../src/deepal/errors.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -43,7 +44,7 @@ function setup() {
         car.makeClient = session => ({
           async requestEmailCode(email) { sent.push([email,session]); },
           async loginWithEmailCode(email,code) {
-            if (code!=='123456') throw Error('unverified');
+            if (code!=='123456') throw new DeepalAPIError('unverified', {statusCode:200});
             session = {...session,userId:email.split('@')[0],accessToken:'private-upstream'};
           },
           getSession() { return session; },
@@ -187,4 +188,99 @@ test('Apple production and development use distinct providers without calling Ap
   }
   assert.deepEqual(requests,[['api.push.apple.com','prod','invalid.sample'],
     ['api.sandbox.push.apple.com','dev','invalid.sample'],['api.push.apple.com','prod','invalid.sample']]);
+});
+
+test('old Android CO and native Colombia sign-ins keep one Latin America device through verification',async t => {
+  const {call,objects,env} = setup();
+  const seen = [];
+  t.mock.method(globalThis,'fetch',async (url,init) => {
+    seen.push({url,headers:init.headers,body:JSON.parse(init.body)});
+    return Response.json({success:true,data:seen.length%2 ? {} : {userId:'test',token:'private-upstream'}});
+  });
+  const code = new Car({storage:new Store(),id:'test'},env);
+  const get = env.CAR.get;
+  env.CAR.get = id => id.startsWith('community:code:') ? code : get(id);
+  for (const web of [true,false]) {
+    const region = {country:'CO',environment:web?'release_ase':'release_znm'};
+    const {data} = await call('login/request',{body:{email:'owner@example.invalid',region},web});
+    assert.equal(data.region.environment,'release_znm');
+    const result = await call('login/verify',{web,body:{challenge:data.challenge,code:' 012-345 '}});
+    assert.equal(result.status,200);
+    assert.deepEqual(result.data.state.region,data.region);
+    const [send,verify] = seen.slice(-2);
+    assert.equal(send.headers.deviceid,verify.headers.deviceid);
+    assert.equal(verify.body.salesCountry,'CO');
+    assert.equal(verify.body.authCode,'012345');
+    for (const req of [send,verify]) {
+      assert.equal(req.headers.selectcountry,'CO');
+      assert.ok(req.url.startsWith('https://m.mx.changanauto.link/intl-app-gw/'));
+    }
+  }
+  assert.equal(seen.length,4);
+  assert.equal(objects.size,1);
+});
+
+test('separate challenge and service errors, never echo an upstream message or issue a grant',async () => {
+  const {request,call,objects} = setup();
+  const {data:{challenge}} = await request('one@example.invalid');
+  const car = [...objects.values()][0];
+  const pending = car.store.get('code');
+  const verify = async (reason,status) => {
+    const response = await call('login/verify',{body:{challenge,code:'123456'}});
+    assert.equal(response.data.error,reason);
+    assert.equal(response.status,status);
+    assert.ok(!response.cookie && !response.data.access && !response.data.message.includes('sensitive'));
+  };
+  car.store.put('code',{...pending,sent:pending.sent-601});
+  await verify('expired',400);
+  car.store.put('code',{...pending,digest:'other'});
+  await verify('expired',400);
+  car.store.put('code',pending);
+  car.busy.add('code');
+  await verify('busy',409);
+  car.busy.clear();
+  const {DeepalRateLimitError,DeepalConnectionError} = await import('../src/deepal/errors.js');
+  for (const [err,reason,status] of [
+    [new DeepalRateLimitError('sensitive'),'slow_down',429],
+    [new DeepalConnectionError('sensitive'),'unavailable',502],
+    [new DeepalAPIError('sensitive',{statusCode:503}),'unavailable',502],
+    [new DeepalAPIError('sensitive',{statusCode:200}),'rejected',400],
+  ]) {
+    car.makeClient = () => ({loginWithEmailCode(){throw err;}});
+    await verify(reason,status);
+    if (status!==400) {
+      assert.equal(car.store.get('code').attempts,0);
+      await verify('slow_down',429);
+      car.store.put('code',pending);
+    }
+  }
+  car.makeClient = () => ({loginWithEmailCode(){},getSession(){return {accessToken:'sensitive'};}});
+  await verify('incomplete',502);
+  assert.equal(objects.size,1);
+});
+
+test('web history and alerts need the current view binding and owner cookie', async () => {
+  const {call,login} = setup();
+  const a = await login('a',true), b = await login('b',true);
+  for (const route of ['events','history']) {
+    for (const view of [undefined,b.view]) assert.equal((await call(route,{web:true,cookie:a.cookie,view})).status,401);
+    assert.deepEqual((await call(route,{web:true,cookie:a.cookie,view:a.view})).data,[]);
+  }
+});
+
+test('a failed resend keeps the old nonce, deadline, retry budget and account cooldown',async () => {
+  const {request,objects,call} = setup();
+  const email='resend@example.invalid';
+  const {data:{challenge}} = await request(email);
+  const car = [...objects.values()][0], old = car.store.get('code');
+  const initial = {...old,sent:old.sent-120,attempts:2};
+  car.store.put('code',initial);
+  const make = car.makeClient;
+  car.makeClient = () => ({requestEmailCode(){throw Error('connection failed');}});
+  assert.equal((await request(email)).status,502);
+  assert.equal((await request(email)).status,429);
+  assert.equal(car.store.get('code').attempts,2);
+  assert.equal(car.store.alarm,(initial.sent+600)*1000);
+  car.makeClient = make;
+  assert.equal((await call('login/verify',{body:{challenge,code:'123456'}})).status,200);
 });

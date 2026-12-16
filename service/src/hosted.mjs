@@ -1,6 +1,7 @@
 // The public API never falls back to the private "main" object or its bearer token.
 // Namespace prefixes are fixed here. No URL, car ID or session from a caller selects a car.
 import { timingSafeEqual } from 'node:crypto';
+import { DeepalConnectionError, DeepalRateLimitError, DeepalAPIError, DeepalAuthError } from './deepal/errors.js';
 import { loginRegion } from './region.mjs';
 
 const ttl = 30 * 86400;
@@ -21,6 +22,32 @@ const select = (env, kind, id) => env.CAR.get(env.CAR.idFromName('community:' + 
 const setCookie = grant => ({'Set-Cookie': cookie + '=' + grant + '; Max-Age=' + (grant ? ttl : 0) + '; Path=/; Secure; HttpOnly; SameSite=Strict'});
 const allowed = new Set(['GET state','GET settings','GET events','GET history','PUT settings',
   'POST devices','POST live-activity','POST command','POST logout']);
+
+// Registered sales countries on the Latin America cluster. Older clients
+// preselected Singapore even when the user entered CO. Never try a second
+// cluster with an email or a code, or change the region of a paired service.
+const latin = new Set(['BR','CL','CO','CR','EC','MX','PE']);
+const signInErrors = {
+  expired: 'This sign-in expired, was replaced or was already used. Request a new email code.',
+  attempts: 'Too many attempts. Request a new email code.',
+  rejected: 'Changan declined this sign-in. Check the registered country and use the newest email code.',
+  no_vehicle: 'Link one car in the official app and try again.',
+  incomplete: 'Changan did not return a complete account. Check the registered region and request a new code.',
+  unavailable: 'Changan could not be reached. Wait a minute and try again.',
+  busy: 'A sign-in is already in progress. Wait for it to finish.',
+};
+function loginFailure(reason) {
+  if (reason === 'limited') return limited();
+  const status = reason === 'unavailable' || reason === 'incomplete' ? 502 : reason === 'busy' ? 409 : 400;
+  return json({error:reason,message:signInErrors[reason]},status);
+}
+function classify(error) {
+  if (error instanceof DeepalRateLimitError) return 'limited';
+  if (error instanceof DeepalConnectionError || error.statusCode >= 500) return 'unavailable';
+  if (error instanceof DeepalAuthError && !error.statusCode) return 'incomplete';
+  if (error instanceof DeepalAPIError || error instanceof DeepalAuthError) return 'rejected';
+  return 'unavailable';
+}
 
 export async function community(request, env) {
   const url = new URL(request.url);
@@ -48,18 +75,26 @@ export async function community(request, env) {
     if (route === 'POST login/request') {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254 || !body.region) return reject('Check your email and region.');
-      const region = loginRegion(body.region, null, env);
+      let region;
+      try { region = loginRegion(body.region, null, env); }
+      catch { return reject('Check your registered country and gateway.'); }
+      if (latin.has(region.country)) {
+        if (!['release_ase','release_znm'].includes(region.environment)) return reject('Choose Latin America for this registered country.');
+        region.environment = 'release_znm';
+      }
       const address = await hash(email);
       const nonce = random();
       const ok = await select(env,'code',address).beginCode(email,region,await hash(nonce));
-      return ok ? json({challenge:address+'.'+nonce}) : limited();
+      if (ok?.error) return loginFailure(ok.error);
+      return ok ? json({challenge:address+'.'+nonce,region}) : limited();
     }
     if (route === 'POST login/verify') {
       const [address,nonce] = split(body.challenge);
-      if (!address || typeof body.code !== 'string' || !/^\d{4,8}$/.test(body.code)) return reject('Enter the code from your email.');
-      const result = await select(env,'code',address).finishCode(await hash(nonce),body.code);
-      if (!result) return reject('Invalid or expired code. Check your region or request a new code.');
-      if (result.error) return reject('Link one car in the official app and try again.');
+      const code = typeof body.code === 'string' ? body.code.replace(/[\s-]/g,'') : '';
+      if (!address) return loginFailure('expired');
+      if (!/^\d{4,8}$/.test(code)) return reject('Enter the digits from your email code.');
+      const result = await select(env,'code',address).finishCode(await hash(nonce),code);
+      if (!result || result.error) return loginFailure(result?.error || 'expired');
       if (native) return json(result);
       const binding = await hash('view:' + result.access);
       return json({state:{...result.state,binding}},200,setCookie(result.access));
@@ -73,14 +108,14 @@ export async function community(request, env) {
     const binding = native ? null : await hash('view:' + account + '.' + secret);
     const view = request.headers.get('x-my-deepal-view');
     if (!native && (view || route !== 'GET state') && binding !== view) return deny();
-    if (!native && !['GET state','POST logout','POST command'].includes(route)) return deny();
+    if (!native && !['GET state','GET history','GET events','POST logout','POST command'].includes(route)) return deny();
     const result = await select(env,'owner',account).access(await hash(secret),route,body);
     if (!result) return deny();
     if (result.error === 'busy') return json({error:'busy',message:'Wait for the current request to finish, then try again.'},409);
     if (!native && route === 'GET state') result.binding = binding;
     return json(result,200,route==='POST logout' && !native ? setCookie('') : {});
   } catch {
-    return json({error:'failed',message:login ? 'Could not sign in. Check the account region, email and code.' : 'Request failed. Check the latest report before trying again.'},502);
+    return json({error:'failed',message:login ? 'The sign-in service is unavailable. Wait a minute and try again.' : 'Request failed. Check the latest report before trying again.'},502);
   }
 }
 
@@ -90,29 +125,47 @@ export async function beginCode(car,email,region,digest) {
   if (car.busy.has('code')) return false;
   return car.exclusive('code',async () => {
     const previous = await car.store.get('code');
-    if (previous && previous.sent + 60 > now()) return false;
+    if (previous && (previous.lastRequest ?? previous.sent) + 60 > now()) return false;
     const sent = now();
-    await car.store.setAlarm((sent+600)*1000);
-    await car.store.put('code',{sent});
+    // A failed resend must not replace a usable challenge, reset the
+    // guessing budget or extend the original ten-minute lifetime.
+    const keep = previous?.digest && previous.sent + 600 > sent;
+    await car.store.setAlarm(((keep ? previous.sent : sent)+600)*1000);
+    await car.store.put('code',keep ? {...previous,lastRequest:sent} : {sent});
     const client = car.makeClient(region);
-    await client.requestEmailCode(email);
+    try { await client.requestEmailCode(email); }
+    catch (err) { return {error:classify(err)}; }
+    await car.store.setAlarm((sent+600)*1000);
     await car.store.put('code',{sent,email,digest,session:client.getSession(),attempts:0});
     return true;
   });
 }
 
 export async function finishCode(car,digest,code) {
-  if (car.busy.has('code')) return null;
+  if (car.busy.has('code')) {
+    const current = await car.store.get('code');
+    return {error:current?.digest === digest ? 'busy' : 'expired'};
+  }
   return car.exclusive('code',async () => {
     const pending = await car.store.get('code');
-    if (!pending || pending.sent + 600 <= now() || pending.digest !== digest || pending.attempts >= 5) return null;
+    if (!pending || pending.sent + 600 <= now() || pending.digest !== digest) return {error:'expired'};
+    if (pending.attempts >= 5) return {error:'attempts'};
+    if (pending.retryAfter > now()) return {error:'limited'};
     await car.store.put('code',{...pending,attempts:pending.attempts+1});
     const client = car.makeClient(pending.session);
-    try { await client.loginWithEmailCode(pending.email,code); } catch { return null; }
+    try { await client.loginWithEmailCode(pending.email,code); }
+    catch (err) {
+      const reason = classify(err);
+      if (reason === 'unavailable' || reason === 'limited') {
+        await car.store.put('code',{...pending,retryAfter:now()+60});
+      }
+      return {error:reason};
+    }
     await car.store.delete('code');
     await car.store.deleteAlarm();
     const session = client.getSession();
-    if (!session.accessToken || !session.userId) return null;
+    if (!session.accessToken || !session.userId ||
+        !['number','string'].includes(typeof session.userId) || !String(session.userId).trim()) return {error:'incomplete'};
     const account = await hash(JSON.stringify([session.environment,session.country,String(session.userId)]));
     const secret = random();
     const accepted = await select(car.env,'owner',account).acceptOwner(session,await hash(secret));

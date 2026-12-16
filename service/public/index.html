@@ -30,21 +30,23 @@
   <h1 id="pairTitle">Pair your account</h1>
   <p>New owner? Register and link one car in the official app first. Signing in here can sign that app out.</p>
   <form id="login">
+    <label>Registered country<select id="country" required></select></label>
+    <p>Choose the country on your Changan account. Colombia (CO) uses Latin America.</p>
     <label>Account region<select id="gateway">
       <option value="release_ase">Asia · Singapore (Pakistan)</option>
       <option value="release_ase_connect">Asia · Changan Connect</option>
       <option value="release_eu">Europe</option>
       <option value="release_znm">Latin America</option>
     </select></label>
-    <label>Country code<input id="country" placeholder="PK" maxlength="2" pattern="[A-Za-z]{2}" required autocapitalize="characters"></label>
-    <p>Enter the two-letter code where the car account was registered, such as PK, MX or GB.</p>
     <label>Changan email<input type="email" autocomplete="email" id="email" required></label>
     <label class="consent" id="privacy" hidden><input type="checkbox" id="consent">I agree to Acefina using my Changan session to read my car and send requested controls. The service keeps the session, car reports and alerts for up to 30 days after sign-in. Signing out deletes them. Only the latest sign-in stays active.</label>
     <button class="primary">Send email code</button>
   </form>
   <form id="verify" hidden>
+    <p id="destination"></p>
     <label>Email code<input autocomplete="one-time-code" inputmode="numeric" id="code" required></label>
     <button class="primary">Sign in</button>
+    <button type="button" id="resend" class="link">Send a new code</button>
     <button type="button" id="change" class="link">Change sign-in details</button>
   </form>
 </section>
