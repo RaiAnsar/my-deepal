@@ -5,7 +5,7 @@ import { regionOf, loginRegion, checkChallenge } from './region.mjs';
 import { planChange, climateSettings, climateReceipt } from './charging.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import DeepalClient from './deepal/DeepalClient.js';
-import { buildState, nextPollDelay, fingerprint, historyReading } from './state.mjs';
+import { buildState, nextPollDelay, fingerprint, historyReading, driveSample } from './state.mjs';
 import { evaluate, DEFAULT_SETTINGS } from './rules.mjs';
 import { apnsConfigured, sendPush, alertPayload } from './apns.mjs';
 import { activityStep, chargingContent, activityPayload } from './activity.mjs';
@@ -388,7 +388,8 @@ export class Car extends DurableObject {
       const settings = await this.getSettings();
       const { alerts, memory } = evaluate(prev, state, (await this.store.get('memory')) || {}, settings, now);
       const changed = fingerprint(prev) !== fingerprint(state);
-      const reading = historyReading(prev, state, now, Boolean(live), meta.lastHistoryAt);
+      const sample = driveSample(live, now);
+      const reading = historyReading(prev, state, now, Boolean(live), meta.lastHistoryAt, sample, meta.lastDriveSample);
       await this.store.put({ state, memory });
       meta = await this.patchMeta({
         session: 'ok',
@@ -397,6 +398,7 @@ export class Car extends DurableObject {
         lastError: liveError,
         lastChangeAt: changed ? now : meta.lastChangeAt || null,
         lastHistoryAt: reading ? now : meta.lastHistoryAt || null,
+        lastDriveSample: reading ? sample : meta.lastDriveSample ?? null,
       });
       if (reading) await this.append('history', reading, MAX_HISTORY);
       for (const alert of alerts) await this.notify(alert);

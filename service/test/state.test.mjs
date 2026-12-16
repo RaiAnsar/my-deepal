@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildState, nextPollDelay, relativeHumidity, historyReading, fingerprint } from '../src/state.mjs';
+import { buildState, nextPollDelay, relativeHumidity, historyReading, fingerprint, driveSample } from '../src/state.mjs';
+import condition from '../src/deepal/condition.js';
 import { evaluate } from '../src/rules.mjs';
 import { live, rest, NOW } from './fixtures.mjs';
 
@@ -125,4 +126,49 @@ test('distance-only updates are throttled on a drive, never a stop or a battery 
   const changed = { ...moved, battery: { ...moved.battery, percent: 65 } };
   assert.equal(historyReading(start, changed, NOW + 120, true, NOW).percent, 65);
   assert.equal(historyReading(start, { ...moved, powerOn: false }, NOW + 120, true, NOW).power, false);
+});
+
+function tripReport() {
+  const report = live();
+  report.raw.timeEstimated = false;
+  report.raw.invalidDriveGauges = false;
+  return report;
+}
+
+test('fuel evidence needs a genuine recent report and matching gauges, never the dashboard fallback', () => {
+  const report = tripReport();
+  assert.deepEqual(driveSample(report, NOW), {driveReportedAt: NOW - 7, fuelPercent: 67, engineRunning: false});
+  for (const sample of [null, live(), rest(), {...report, lastUpdated: null}, {...report, lastUpdated: NOW - 180},
+    {...report, lastUpdated: NOW + 31}]) assert.equal(driveSample(sample, NOW), null);
+  for (const change of [{fuelPercent: null}, {fuelPercent: 255}, {fuelPercent: -1}, {odometerKm: null},
+    {socPercent: null}, {powerStatus: null}, {chargingStatus: null}, {raw: {...report.raw, vehicleStatus: {engineSts: 255}}}]) {
+    assert.equal(driveSample({...report, ...change}, NOW).fuelPercent, null);
+  }
+  const params = {remainingFuel: 50, engineStatus: 0, totalOdometer: 100, powerStatusFeedBack: 2, soc: 88, ChrgSts: 0};
+  const fallback = condition.parseCondition(condition.normalizeS05Params(params));
+  assert.equal(driveSample(fallback, fallback.lastUpdated), null);
+  const normalized = extra => condition.parseCondition(condition.normalizeS05Params({...params, lastUpdatedTime: NOW*1000, ...extra}));
+  assert.equal(driveSample(normalized({}), NOW).fuelPercent, 50);
+  for (const fields of [{engineStatus: ' '}, {remainingFuel: 50.9}, {ChrgSts: 6}, {powerStatusFeedBack: 255}]) {
+    assert.equal(driveSample(normalized(fields), NOW).fuelPercent, null);
+  }
+  assert.equal(driveSample({...report, fuelPercent: 0}, NOW).fuelPercent, 0);
+});
+
+test('preserve intermediate fuel and engine changes, a refuel while parked and lapses in live coverage', () => {
+  const report = {...tripReport(), powerStatus: 1, chargingStatus: 0};
+  const s = buildState({ live: report, rest: null, prev: null, now: NOW });
+  const before = driveSample(report, NOW);
+  const read = (sample, seconds = 120, state = s) =>
+    historyReading(state, state, NOW + seconds, Boolean(sample), NOW, sample, before);
+  assert.equal(read(before), null);
+  assert.equal(read({...before, driveReportedAt: NOW + 300}, 300).fuelPercent, 67);
+  assert.equal(read({...before, engineRunning: true}).engineRunning, true);
+  assert.equal(read({...before, fuelPercent: 66}).fuelPercent, 66);
+  assert.equal(read({...before, fuelPercent: 92}, 120, {...s, powerOn: false}).fuelPercent, 92);
+  const lost = read(null);
+  assert.equal(lost.live, false);
+  assert.equal(lost.fuelPercent, undefined);
+  assert.equal(historyReading(s, s, NOW + 240, true, NOW + 120, before, null).fuelPercent, 67);
+  assert.equal(historyReading(s, s, NOW + 360, false, NOW + 240, null, null), null);
 });

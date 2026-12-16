@@ -162,14 +162,37 @@ export function fingerprint(state) {
 
 export const _test = { round };
 
+/** Use the current MQTT report only. Dashboard values can be inherited from
+ * older polls and REST may truncate the odometer or omit the fuel gauge. */
+export function driveSample(live, now) {
+  const at = live?.lastUpdated;
+  if (!Number.isSafeInteger(at) || live.raw?.timeEstimated !== false || at > now + 30 || now - at >= AWAKE_WINDOW_S) return null;
+  const engine = live.raw?.vehicleStatus?.engineSts;
+  const fuel = live.fuelPercent;
+  const complete = live.raw.invalidDriveGauges === false && Number.isFinite(live.odometerKm) && live.odometerKm >= 0 &&
+    Number.isFinite(live.socPercent) && live.socPercent >= 0 && live.socPercent <= 100 &&
+    [0, 1, 2, 3].includes(live.powerStatus) &&
+    Number.isInteger(live.chargingStatus) && CHARGE_STATES[live.chargingStatus] != null;
+  const fuelPercent = complete && Number.isInteger(fuel) && fuel >= 0 && fuel <= 100 &&
+    (engine == null || engine === 0 || engine === 1) ? fuel : null;
+  const engineRunning = engine === 0 || engine === 1 ? engine === 1 : null;
+  return { driveReportedAt: at, fuelPercent, engineRunning };
+}
+
 /** Keep distance in history even on short drives with no change to the battery gauge.
  * This is independent of the fingerprint used for the polling schedule. */
-export function historyReading(prev, state, now, live, lastReadingAt = null) {
+export function historyReading(prev, state, now, live, lastReadingAt = null, sample = null, previous = null) {
   if (!state) return null;
-  if (prev && fingerprint(prev) === fingerprint(state)) {
+  // Retain fuel/engine transitions even when SOC and mileage are unchanged.
+  // Keep gaps in driving coverage visible, without extra polls or wake-ups.
+  const driving = state.powerOn && state.battery.chargeState === 'unplugged';
+  const changed = sample?.fuelPercent != null && sample.fuelPercent !== previous?.fuelPercent;
+  const coverage = driving && (sample?.fuelPercent !== previous?.fuelPercent ||
+    sample?.engineRunning !== previous?.engineRunning || (sample?.fuelPercent != null && now - lastReadingAt >= 300));
+  if (!changed && !coverage && prev && fingerprint(prev) === fingerprint(state)) {
     if (prev.odometerKm === state.odometerKm) return null;
-    // Keep the 400-row window for gauge changes and every start/stop. Sample distance
-    // alone at most every 15 minutes while driving. Parked changes may be a missed trip.
+    // Outside fuel coverage, keep distance-only samples at most every 15
+    // minutes while powered on. Parked changes may be a missed trip.
     if (state.powerOn && lastReadingAt != null && now - lastReadingAt < 900) return null;
   }
   const b = state.battery;
@@ -177,5 +200,6 @@ export function historyReading(prev, state, now, live, lastReadingAt = null) {
     t: now, live, awake: state.awake, charge: b.chargeState, percent: b.percent, amps: b.currentA,
     toFull: b.minutesToFull, locked: state.locked, power: state.powerOn, climate: state.climate.on,
     odometerKm: state.odometerKm,
+    ...sample,
   };
 }

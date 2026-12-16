@@ -21,6 +21,12 @@ function asInt(value) {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
 }
 
+// The dashboard accepts truncated numbers. Require whole gauge samples
+// for history so that e.g. an invalid engine field cannot become "off".
+function wholeGauge(value) {
+  return Number.isInteger(value) || (typeof value === 'string' && /^\d+(?:\.0+)?$/.test(value.trim()));
+}
+
 function asFloat(value) {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
   const parsed = Number(value);
@@ -93,14 +99,14 @@ function chargeGunFlags(stateValue, acGunValue, dcGunValue) {
   return [plugged, acGun, dcGun];
 }
 
-function toMillis(value) {
+function toMillis(value, fallback = Date.now()) {
   if (typeof value === 'number') return Math.trunc(value);
   if (typeof value === 'string' && value) {
     if (/^\d+$/.test(value)) return Number(value);
     const parsed = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`);
     if (Number.isFinite(parsed)) return parsed;
   }
-  return Date.now();
+  return fallback;
 }
 
 /** A sleeping car reports healthy warning bits as 1; trust them only while powered. */
@@ -116,6 +122,7 @@ function times10(value) {
 /** Map S05 MQTT parameter names into the international REST condition shape. */
 function normalizeS05Params(params) {
   const latest = first(params, 'lastUpdatedTime', 'lastUpdatedAt', 'latestDate');
+  const reported = toMillis(latest, null);
   const chargeStatus = asInt(params.ChrgSts);
   const [acCurrent, dcCurrent, activeCurrent] = chargeCurrents(
     first(params, 'BattACChrgInCurr', 'battACChrgInCurr'),
@@ -140,7 +147,13 @@ function normalizeS05Params(params) {
   });
 
   return {
-    lastUpdatedAt: toMillis(latest),
+    lastUpdatedAt: reported ?? Date.now(),
+    // Preserve the existing display timestamp but do not rely on a local
+    // fallback when comparing fuel levels between vehicle reports.
+    timeEstimated: reported == null,
+    invalidDriveGauges: !wholeGauge(params.remainingFuel) ||
+      (params.engineStatus != null && !wholeGauge(params.engineStatus)) ||
+      !wholeGauge(params.powerStatusFeedBack) || !wholeGauge(params.ChrgSts),
     vehicleStatus: {
       soc: asInt(first(params, 'soc', 'socDsp', 'remainPower')),
       drvMileage: asInt(first(params, 'remainedPowerMile', 'totalResidualMileage')),
