@@ -151,6 +151,11 @@ function normalizeS05Params(params) {
     // Preserve the existing display timestamp but do not rely on a local
     // fallback when comparing fuel levels between vehicle reports.
     timeEstimated: reported == null,
+    // A fractional flag must never be truncated to a parked / closed state.
+    invalidTimerGauges: ![params.powerStatusFeedBack, params.airStatus, params.driverDoorLock,
+      params.driverDoor, params.passengerDoor, params.leftRearDoor, params.rightRearDoor,
+      params.trunk, first(params, 'hood', 'hoodStatus')].every(wholeGauge) ||
+      (params.passengerDoorLock != null && !wholeGauge(params.passengerDoorLock)),
     invalidDriveGauges: !wholeGauge(params.remainingFuel) ||
       (params.engineStatus != null && !wholeGauge(params.engineStatus)) ||
       !wholeGauge(params.powerStatusFeedBack) || !wholeGauge(params.ChrgSts),

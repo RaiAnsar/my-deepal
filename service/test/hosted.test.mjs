@@ -23,6 +23,7 @@ class Store extends Map {
     const entries = typeof key === 'string' ? [[key,value]] : Object.entries(key);
     for (const [k,v] of entries) this.set(k,structuredClone(v));
   }
+  transaction(fn) { return fn(this); }
   setAlarm(t) { this.alarm = t; }
   getAlarm() { return this.alarm; }
   deleteAlarm() { this.alarm = null; }
@@ -291,4 +292,27 @@ test('a failed resend keeps the old nonce, deadline, retry budget and account co
   assert.equal(car.store.alarm,(initial.sent+600)*1000);
   car.makeClient = make;
   assert.equal((await call('login/verify',{body:{challenge,code:'123456'}})).status,200);
+});
+
+test('timer creation and cancellation stay bound to the current owner, car and sign-in', async () => {
+  const {call,login,objects} = setup();
+  const a = await login('a',true);
+  const b = await login('b',true);
+  const car = [...objects.values()].find(c=>c.store.get('vehicle')?.carId==='a');
+  car.store.put('functions',{codes:['ACSW']});
+  const schedule = {type:'climateTimer',enabled:true,confirmed:true,startAt:Math.floor(Date.now()/1000)+600,tempC:25,minutes:15};
+  const post = (body, view=a.view) => call('command',{web:true,cookie:a.cookie,view,body});
+  assert.equal((await post(schedule,b.view)).status,401);
+  const {data} = await post(schedule);
+  assert.equal(data.state.climateTimer.status,'scheduled');
+  assert.equal(data.state.climateTimer.carId,undefined);
+  assert.equal((await post(schedule)).data.ok,false);
+  const cancel = {type:'climateTimer',enabled:false,id:data.state.climateTimer.id};
+  assert.equal((await post({...cancel,id:'wrong'})).data.ok,false);
+  assert.equal((await post(cancel)).data.ok,true);
+  assert.equal((await post(schedule)).data.ok,true);
+  assert.equal((await post(cancel)).data.ok,false);
+  await login('a',true);
+  assert.equal((await post(schedule)).status,401);
+  assert.equal(car.store.get('climateTimer'),null);
 });

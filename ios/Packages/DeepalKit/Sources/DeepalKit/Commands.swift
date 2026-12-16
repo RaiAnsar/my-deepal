@@ -3,6 +3,8 @@ import Foundation
 /// A command for POST /v1/command.
 public enum Command: Sendable, Equatable {
     case climate(on: Bool, tempC: Int?)
+    case scheduleClimate(startAt: Int, tempC: Int, minutes: Int)
+    case cancelClimateTimer(id: String)
     case lock(locked: Bool)
     case windows(open: Bool)
     case trunk(open: Bool)
@@ -19,6 +21,7 @@ public enum Command: Sendable, Equatable {
     public var type: String {
         switch self {
         case .climate: "climate"
+        case .scheduleClimate, .cancelClimateTimer: "climateTimer"
         case .lock: "lock"
         case .windows: "windows"
         case .trunk: "trunk"
@@ -65,6 +68,15 @@ public struct CommandRequest: Encodable, Sendable, Equatable {
         case let .climate(on, tempC):
             try c.encode(on, forKey: Key("on"))
             if let tempC { try c.encode(Self.clamp(tempC, Command.temperatureRange), forKey: Key("tempC")) }
+        case let .scheduleClimate(startAt, tempC, minutes):
+            try c.encode(true, forKey: Key("enabled"))
+            try c.encode(true, forKey: Key("confirmed"))
+            try c.encode(startAt, forKey: Key("startAt"))
+            try c.encode(tempC, forKey: Key("tempC"))
+            try c.encode(minutes, forKey: Key("minutes"))
+        case let .cancelClimateTimer(id):
+            try c.encode(false, forKey: Key("enabled"))
+            try c.encode(id, forKey: Key("id"))
         case let .lock(locked):
             try c.encode(locked, forKey: Key("locked"))
         case let .windows(open):
@@ -169,6 +181,8 @@ public extension Command {
         case let .climate(on, tempC):
             if on { return tempC.map { "Requested climate at \($0)°." } ?? "Climate start requested." }
             return "Climate stop requested."
+        case .scheduleClimate: return "Climate timer set."
+        case .cancelClimateTimer: return "Climate timer cancelled."
         case let .lock(locked): return locked ? "Locked." : "Unlocked."
         case let .windows(open): return open ? "Windows are opening." : "Windows are closing."
         case let .trunk(open): return open ? "Trunk is open." : "Trunk is closed."

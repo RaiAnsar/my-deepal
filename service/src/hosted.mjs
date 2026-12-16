@@ -225,7 +225,7 @@ export async function acceptOwner(car,session,digest) {
     const expires = now()+ttl;
     await car.store.setAlarm((now()+15)*1000);
     await car.store.put({grant:{digest,expires}, session:client.getSession(),vehicle,
-      devices:{},activity:null,activityToken:null,lastClimate:null,meta:{session:'ok',failures:0}});
+      devices:{},activity:null,activityToken:null,lastClimate:null,climateTimer:null,meta:{session:'ok',failures:0}});
     car.deepal = client;
     await car.poll();
     return {state:await car.getState(),localScope};
@@ -235,7 +235,7 @@ export async function acceptOwner(car,session,digest) {
 }
 
 const tokenOK = value => typeof value === 'string' && /^[0-9a-f]{32,512}$/i.test(value);
-const hostedCommands = new Set(['refresh','climate','seatHeat','seatVent','chargeSchedule','chargeLimit','steeringHeat','flash','horn','find']);
+const hostedCommands = new Set(['refresh','climate','climateTimer','seatHeat','seatVent','chargeSchedule','chargeLimit','steeringHeat','flash','horn','find']);
 async function valid(car,digest) {
   const grant = await car.store.get('grant');
   return grant && grant.expires > now() && timingSafeEqual(encode(digest),encode(grant.digest));
@@ -273,7 +273,7 @@ export function access(car,digest,route,body) {
         if (!hostedCommands.has(body.type) || body.experimental === true) return {ok:false,error:'unsupported'};
         if ((await car.meta()).session !== 'ok') return {ok:false,error:'not_signed_in'};
         const response = await car.command(body);
-        if (response.message) response.message = response.ok ? null : 'Check your vehicle or the official app.';
+        if (response.message && body.type !== 'climateTimer') response.message = response.ok ? null : 'Check your vehicle or the official app.';
         return response;
       }
       default: return null;
@@ -320,7 +320,7 @@ export async function accountAlarm(car) {
       else await erase(car);
       return;
     }
-    if ((await car.meta()).session==='ok') await car.poll();
+    if ((await car.meta()).session==='ok') await car.pollAlarm();
     const next = await car.store.getAlarm();
     if (!next || next>grant.expires*1000) await car.store.setAlarm(grant.expires*1000);
   })());

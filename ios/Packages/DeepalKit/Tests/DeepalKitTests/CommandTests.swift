@@ -3,10 +3,24 @@ import Testing
 @testable import DeepalKit
 
 @Suite struct CommandTests {
+    @Test func climateTimerDecodesWithOldAndNewWorkers() throws {
+        let decoder = JSONDecoder()
+        let idle = try decoder.decode(ServiceState.ClimateTimer.self, from: Data(#"{"status":"idle"}"#.utf8))
+        #expect(idle.id == nil)
+        let scheduled = try decoder.decode(ServiceState.ClimateTimer.self, from: Data(
+            #"{"status":"scheduled","id":"demo","startAt":1800000000,"minutes":15,"tempC":28}"#.utf8))
+        #expect(scheduled == .init(status: "scheduled", id: "demo", startAt: 1800000000, tempC: 28, minutes: 15))
+        let legacy = try decoder.decode(ServiceState.self, from: Data(#"{"session":"ok"}"#.utf8))
+        #expect(legacy.climateTimer == nil)
+    }
+
     @Test func encodesEveryCommandType() throws {
         let cases: [(Command, NSDictionary)] = [
             (.climate(on: true, tempC: 26), ["type": "climate", "on": true, "tempC": 26]),
             (.climate(on: false, tempC: nil), ["type": "climate", "on": false]),
+            (.scheduleClimate(startAt: 1800000000, tempC: 28, minutes: 15),
+             ["type": "climateTimer", "enabled": true, "confirmed": true, "startAt": 1800000000, "tempC": 28, "minutes": 15]),
+            (.cancelClimateTimer(id: "fixture"), ["type": "climateTimer", "enabled": false, "id": "fixture"]),
             (.lock(locked: true), ["type": "lock", "locked": true]),
             (.windows(open: true), ["type": "windows", "open": true]),
             (.trunk(open: false), ["type": "trunk", "open": false]),

@@ -50,6 +50,14 @@ On the native iPhone dashboard, Heat, Cool and the temperature stepper select a 
 
 A request can be accepted before the car changes. Confirm the next reading and the vehicle display, especially for the first schedule or limit. If climate refuses to stop, check the car directly and report only the error text or numeric result code. Never share private account details.
 
+### One-time cabin timer
+
+On versions with **Climate → Set timer**, choose a start in the next 24 hours, a temperature and a duration of 5–60 minutes. Check the displayed time zone and confirm **Schedule once**. The Worker saves one timer per car and can send the start while the app is closed. Only schedule for an empty car parked outdoors, locked and powered off. A start time is when the request is due. It does not guarantee a cabin temperature by that time.
+
+**Cancel timer** removes an unsent start. **Stop** also cancels a pending start, then requests climate off. Signing in again or signing out of the hosted service clears the timer. If the timer has already fired, check climate and use **Stop** as needed.
+
+At the chosen time the Worker checks the latest cloud report. A sleeping car’s reading can be up to 24 hours old. Missing evidence of a locked, closed, powered-off car with climate off, an expired session, or delays over two minutes can skip the start. **Start requested** means the command was acknowledged. Check the car’s next climate report to confirm. An unconfirmed request is never retried automatically.
+
 ## Building the Android client
 
 Install JDK 21, Android platform 37.0 and build tools 36.1.0. Set `ANDROID_HOME` if the SDK is outside the standard macOS location. Set `DEEPAL_KEYS` to a private directory outside the checkout containing a signing keystore named `release.jks` with alias `deepal` and the matching password in a permissions-restricted file called `password`. Use the same key for updates. Run `./android/build.sh`. The APK and SHA256SUMS are written to `android/build/`.

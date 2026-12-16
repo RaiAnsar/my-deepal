@@ -60,6 +60,23 @@ public struct ServiceState: Codable, Sendable, Equatable {
     public var locked: Bool?
     public var openings: Openings?
     public var climate: Climate?
+    public var climateTimer: ClimateTimer?
+
+    public struct ClimateTimer: Codable, Sendable, Equatable {
+        public var status: String
+        public var id: String?
+        public var startAt: Int?
+        public var tempC: Int?
+        public var minutes: Int?
+
+        public init(status: String, id: String? = nil, startAt: Int? = nil, tempC: Int? = nil, minutes: Int? = nil) {
+            self.status = status
+            self.id = id
+            self.startAt = startAt
+            self.tempC = tempC
+            self.minutes = minutes
+        }
+    }
     public var comfort: Comfort?
     public var tires: Tires?
     public var warnings: Warnings?

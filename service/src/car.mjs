@@ -1,5 +1,6 @@
 // One Durable Object per account: owns the Changan session, the car's last state, alert memory, devices and settings.
 
+import { timerView, schedulePoll, editTimer, cancelPending, claimTimer, pollAlarm, endTimerSession } from './climate-timer.mjs';
 import * as hosted from './hosted.mjs';
 import { regionOf, loginRegion, checkChallenge } from './region.mjs';
 import { planChange, climateSettings, climateReceipt } from './charging.mjs';
@@ -125,7 +126,7 @@ export class Car extends DurableObject {
     await this.polling;
     client.controlPin = (await this.store.get('pin')) || null;
     this.deepal = client;
-    await this.store.put({ session: client.getSession(), vehicle });
+    await this.store.put({ session: client.getSession(), vehicle, climateTimer: null });
     await this.store.delete(['pendingLogin', 'functions']);
     await this.patchMeta({ session: 'ok', sessionAlerted: false, failures: 0, lastError: null });
     await this.poll();
@@ -222,7 +223,8 @@ export class Car extends DurableObject {
 
   async patchMeta(patch) {
     const meta = { ...(await this.meta()), ...patch };
-    await this.store.put('meta', meta);
+    if (patch.session === 'none' || patch.session === 'expired') await endTimerSession(this, meta);
+    else await this.store.put('meta', meta);
     return meta;
   }
 
@@ -339,8 +341,10 @@ export class Car extends DurableObject {
 
   async alarm() {
     if (this.hosted) return hosted.accountAlarm(this);
-    await this.poll();
+    await this.pollAlarm();
   }
+
+  pollAlarm() { return pollAlarm(this); }
 
   /** Called by the cron trigger: restarts the read loop if an alarm was ever lost. */
   async watchdog() {
@@ -363,6 +367,7 @@ export class Car extends DurableObject {
     }
     let state = (await this.store.get('state')) || null;
     let meta = await this.meta();
+    let report;
     try {
       const vehicle = await this.vehicle(client);
       await this.functions();
@@ -403,6 +408,7 @@ export class Car extends DurableObject {
       if (reading) await this.append('history', reading, MAX_HISTORY);
       for (const alert of alerts) await this.notify(alert);
       await this.updateActivity(state, vehicle, settings, now);
+      report = live || (DeepalClient.isMqttVehicle(vehicle.protocolType) ? null : rest);
     } catch (err) {
       if (sessionGone(err)) {
         this.deepal = null;
@@ -415,7 +421,8 @@ export class Car extends DurableObject {
       }
     }
     // No session, no polling: it starts again after a sign-in.
-    if (meta.session === 'ok') await this.store.setAlarm(Date.now() + nextPollDelay(state, meta.lastChangeAt, now) * 1000);
+    if (meta.session === 'ok') await schedulePoll(this, Date.now() + nextPollDelay(state, meta.lastChangeAt, now) * 1000);
+    return report;
   }
 
   async getState() {
@@ -431,6 +438,7 @@ export class Car extends DurableObject {
         : null,
       capabilities: this.hosted ? { ...await this.capabilities(),lock:false,windows:false,trunk:false } : await this.capabilities(),
       ...(state || {}),
+      climateTimer: await timerView(this),
       ...climateReceipt(state?.climate, await this.store.get('lastClimate')),
     };
   }
@@ -462,6 +470,7 @@ export class Car extends DurableObject {
   }
 
   async command(body = {}) {
+    if (body?.type === 'climateTimer') return editTimer(this,body);
     if (body?.type === 'climate') return this.climateCommand(body);
     if (!['chargeSchedule', 'chargeLimit'].includes(body?.type)) return this.performCommand(body);
     if (this.busy.has('battery')) return { ok: false, error: 'failed', message: 'Wait for the previous command to finish.' };
@@ -477,14 +486,15 @@ export class Car extends DurableObject {
 
   // Keep exactly one stop behind an outstanding start, including starts from Siri.
   // The acknowledgement is independent of the slower, read-only status poll.
-  async climateCommand(body) {
+  async climateCommand(body, timer = null) {
     const previous = this.climateJob;
     if (previous && (body.on !== false || !previous.on)) {
       return { ok: false, error: 'failed', message: 'A climate request is already in progress.' };
     }
-    const job = { on: body.on, id: crypto.randomUUID() };
+    const job = { on: body.on, id: crypto.randomUUID(), timer };
     this.climateJob = job;
     job.done = (async () => {
+      if (body.on === false) await cancelPending(this);
       if (previous) await previous.done.catch(() => {});
       // Only the request actually dispatched may be confirmed, never the wait
       // in front of it. Store one opaque local ID, never the vendor command ID.
@@ -494,6 +504,7 @@ export class Car extends DurableObject {
     })().finally(() => {
       if (this.climateJob === job) this.climateJob = null;
     });
+    if (timer) return job.done;
     const reply = await waitForReply(job.done, body.waitSeconds ?? 45);
     if (reply) return { ...reply, climateRequestId:job.id };
     this.defer(job.done.then(async result => {
@@ -528,7 +539,10 @@ export class Car extends DurableObject {
         }
         case 'climate': {
           const [on, tempC, minutes] = climateSettings(body, state, settings);
-          send = () => client.setAirConditioner(id, on, tempC, minutes);
+          const timer = climateJob?.timer;
+          send = () => timer
+            ? client.setAirConditioner(id,true,tempC,timer.minutes,() => claimTimer(this,timer,id))
+            : client.setAirConditioner(id,on,tempC,minutes);
           if (on) remember = memory => { memory.climateRemote = { startedAt: now, targetC: tempC }; };
           else remember = memory => { memory.climateRemote = null; };
           break;

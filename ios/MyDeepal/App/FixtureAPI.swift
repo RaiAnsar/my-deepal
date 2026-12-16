@@ -17,6 +17,7 @@ actor FixtureAPI: ServiceAPI {
         let now = Int(Date().timeIntervalSince1970)
         state.updatedAt = now - 130
         state.polledAt = now - 128
+        state.climateTimer = .init(status: "idle")
         state.vehicle?.imageUrl = nil // the fixture's address is a dead placeholder; show the symbol fallback at once
         // -fixtureVariant <name> shows the other states of the screen: expired, none, empty, error, stale, alarm,
         // full (a car with no function list, so every control shows) and parked (unplugged, seats in use).
@@ -86,7 +87,12 @@ actor FixtureAPI: ServiceAPI {
     func command(_ command: Command, waitSeconds: Int?) async throws -> CommandResponse {
         try? await Task.sleep(for: .milliseconds(600))
         switch command {
+        case let .scheduleClimate(startAt, tempC, minutes):
+            current.climateTimer = .init(status: "scheduled", id: UUID().uuidString, startAt: startAt, tempC: tempC, minutes: minutes)
+        case .cancelClimateTimer:
+            current.climateTimer = .init(status: "idle")
         case let .climate(on, tempC):
+            if !on { current.climateTimer = .init(status: "idle") }
             current.climate?.reportedAt = Int(Date().timeIntervalSince1970) + 1
             current.climate?.on = on
             if let tempC { current.climate?.targetC = Double(tempC) }

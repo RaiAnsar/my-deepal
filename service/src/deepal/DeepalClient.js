@@ -640,7 +640,7 @@ class DeepalClient {
     return result;
   }
 
-  async _signedCommandNow(path, vehicleId, payload, { serialType = '1', requireRcToken = false } = {}) {
+  async _signedCommandNow(path, vehicleId, payload, { serialType = '1', requireRcToken = false, beforeSend } = {}) {
     if (!this.privateKeyPem) throw new DeepalCommandNotReady('Command-signing key missing; log in again.');
     let reusedRcToken = false;
     if (requireRcToken) {
@@ -663,7 +663,11 @@ class DeepalClient {
 
     let data;
     try {
-      data = await this._authed(path, signed);
+      if (beforeSend) {
+        // The serial request already refreshed auth. Never replay a timed start.
+        await beforeSend();
+        data = await this._request(path, signed, { auth:true });
+      } else data = await this._authed(path, signed);
     } catch (err) {
       // A cached rcToken expires (about weekly); the server only says so by
       // rejecting a command that reused it. Exchange the PIN again and retry once.
@@ -681,14 +685,14 @@ class DeepalClient {
     return String(data.commandId);
   }
 
-  setAirConditioner(vehicleId, enabled, targetTempC, runTimeMin = 30) {
+  setAirConditioner(vehicleId, enabled, targetTempC, runTimeMin = 30, beforeSend) {
     return this._signedCommand(this.paths.airConditioner, vehicleId, {
       command: 'air',
       enabled: Boolean(enabled),
       runTime: runTimeMin,
       targetTemp: Math.round(targetTempC * 10),
       windMode: 1,
-    });
+    }, { beforeSend });
   }
 
   /** locked=true locks, false unlocks. Needs the PIN. */

@@ -130,7 +130,9 @@ struct MainView: View {
                 VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: { confirmation = $0 }).id("tires")
                 WarningsCard(state: state)
                 ActionsRow(model: model, state: state, confirm: { confirmation = $0 }).id("actions")
-                if state.supports(.climate) { ClimateCard(model: model, state: state).id("climate") }
+                if state.supports(.climate) || state.climateTimer?.status == "scheduled" {
+                    ClimateCard(model: model, state: state).id("climate")
+                }
                 SeatsCard(model: model, state: state).id("comfort")
                 AlertsCard(model: model).id("alerts")
             } else {
