@@ -9,6 +9,32 @@ import { live, rest, NOW } from './fixtures.mjs';
 const env = { COUNTRY: 'PK', ENVIRONMENT: 'release_ase' };
 const region = { country: 'GB', environment: 'release_eu' };
 
+test('Worker sends requests in manual mode and rejects redirects before parsing or retrying', async t => {
+  const client = new DeepalClient({ ...region, session: { accessToken: 'fixture', refreshToken: 'fixture' } });
+  let status = 200;
+  const calls = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.redirect !== 'manual') throw new TypeError('Unsupported or unsafe redirect mode');
+    if (status === 200) return Response.json({ success: true, data: 'ok' });
+    if (status === 0) return { status, type: 'opaqueredirect' };
+    // Even a response that looks like an auth failure must not trigger a refresh.
+    return Response.json({ success: false, msg: 'token expired' }, {
+      status, headers: { location: 'https://elsewhere.invalid/' },
+    });
+  });
+  assert.equal(await client._request('/fixture'), 'ok');
+  for (status of [0, 301, 302, 303, 307, 308]) {
+    const count = calls.mock.callCount();
+    await assert.rejects(client._authed('/fixture', {}), error =>
+      error instanceof DeepalClient.errors.DeepalConnectionError && error.statusCode === status);
+    assert.equal(calls.mock.callCount(), count + 1);
+  }
+  const before = client.getSession();
+  const count = calls.mock.callCount();
+  await assert.rejects(client.refreshTokens({ force: true }), DeepalClient.errors.DeepalConnectionError);
+  assert.equal(calls.mock.callCount(), count + 1);
+  assert.deepEqual(client.getSession(), before);
+});
+
 test('login, verification and restart use the selected gateway, including function config', () => {
   for (const [environment, prefix] of Object.entries({ release_eu:'/intl-app-gw', release_ase:'/appgw', release_ase_connect:'/ca-appgw', release_znm:'/intl-app-gw' })) {
     const chosen = loginRegion({ ...region, environment }, null, env);

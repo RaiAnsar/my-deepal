@@ -215,13 +215,19 @@ class DeepalClient {
     try {
       response = await fetch(url, {
         method: 'POST',
-        redirect: 'error',
+        // Older Workers reject redirect: 'error' before sending even the first request.
+        // Never forward credentials or replay a command at a redirected URL.
+        redirect: 'manual',
         headers: this._headers(),
         body: JSON.stringify(body || {}),
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       });
     } catch (err) {
       throw new DeepalConnectionError(`Failed to connect to Deepal API: ${err.message}`);
+    }
+    if ((response.status >= 300 && response.status < 400) || response.type === 'opaqueredirect') {
+      void response.body?.cancel().catch(() => {});
+      throw new DeepalConnectionError('Unexpected redirect from Deepal. Check the car before repeating a command.', { statusCode: response.status });
     }
     if (response.status === 429) throw new DeepalRateLimitError('Deepal rate limit: HTTP 429.', { statusCode: 429 });
     if (response.status === 401 || response.status === 403) {
