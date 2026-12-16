@@ -607,6 +607,23 @@ export class Car extends DurableObject {
           await this.polling;
           await this.poll();
         };
+        if (climateJob?.on === false && result.status === 'failed' && String(result.raw?.resultCode) === '-1') {
+          // Deepal can return a network error just before the car reports Off.
+          // Use the usual read-back once, without retrying Stop or waking the car.
+          const failedAt = seconds();
+          const check = readBack().then(() => this.store.get('state')).catch(() => null);
+          this.defer(check);
+          const report = await waitForReply(check, 15);
+          const offAt = report?.climate?.reportedAt;
+          // The read must follow the error, but Off can be reported while awaiting the result.
+          if (report?.polledAt > failedAt && report.climate?.on === false &&
+              Number.isSafeInteger(offAt) && offAt > after && offAt <= seconds()) {
+            // Only the observed state is confirmed. Don't invent a command acknowledgement.
+            await this.store.put('lastClimate', { id:climateJob.id, on:false, after });
+            return { status:'pending', message:'The car reported climate off. Deepal returned a network error (-1).' };
+          }
+          return { status:'failed', message:'Stop unconfirmed. Deepal reported a network error (-1). Check the car.' };
+        }
         if (body.type === 'climate') this.defer(readBack());
         else await readBack();
         if (result.status === 'failed' && body.type === 'climate') {
