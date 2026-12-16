@@ -136,6 +136,100 @@ import Testing
         #expect(energy.visits.isEmpty)
     }
 
+    @Test func stationarySessionsAroundMissingTripRecoverOnceAndRequireConfirmation() throws {
+        let rows = [row(0, 82, km: 200), row(30, 82, true, km: 200), row(120, 82, km: 200),
+                    row(60_000, 55, false, .scheduled, km: 230.5),
+                    row(62_000, 55, true, km: 230.5), row(62_300, 55, false, .scheduled, km: 230.5)]
+        var energy = log(rows)
+        energy.rate = ElectricityRate(capacity: 28, price: 50, currency: "PKR")
+        // The on-device log predates gap confirmations.
+        let old = try JSONEncoder().encode(energy)
+        #expect(!String(decoding: old, as: UTF8.self).contains("evGaps"))
+        energy = try JSONDecoder().decode(EnergyLog.self, from: old)
+        let visit = try #require(energy.visits.first { $0.gap != nil })
+        #expect(!visit.evOnly)
+        #expect(visit.hasMeasurement)
+        #expect(visit.gap?.firstKm == 200 && visit.gap?.lastKm == 230.5)
+        #expect(visit.distance == 30.5 && visit.points == 27)
+        #expect(energy.rate?.kWh(points: visit.points) == 7.56)
+        #expect(energy.rate?.cost(points: visit.points) == 378)
+        energy.markEV(visit.id, enabled: true)
+        energy = try JSONDecoder().decode(EnergyLog.self, from: JSONEncoder().encode(energy))
+        energy.merge(rows.reversed(), now: date(70_000))
+        let day = DateInterval(start: date(0), end: date(86_400))
+        let week = DateInterval(start: date(-172_800), duration: 604_800)
+        for period in [day, week] {
+            #expect(energy.mileage(in: period)?.distance == 30.5)
+            for visits in [energy.visits, energy.visits.filter(\.evOnly)] {
+                #expect(visits.reduce(0) { $0 + $1.points(in: period) } == 27)
+                #expect(visits.compactMap(\.distance).reduce(0, +) == 30.5)
+            }
+        }
+        #expect(energy.readings == rows)
+        #expect(energy.visits.filter(\.evOnly).map(\.id) == [visit.id])
+        energy.markEV(visit.id, enabled: false)
+        #expect(energy.visits.allSatisfy { !$0.evOnly })
+        energy.markEV(visit.id, enabled: true)
+        energy.merge([], now: date(182 * 86_400))
+        #expect(!String(decoding: try JSONEncoder().encode(energy), as: UTF8.self).contains("evGaps"))
+    }
+
+    @Test func lateReportsReplaceEstimatesAndDoNotLeakEVConfirmation() throws {
+        var energy = log([row(0, 70, km: 50), row(900, 57, km: 65)])
+        let gap = try #require(energy.visits.first)
+        energy.markEV(gap.id, enabled: true)
+        energy.merge([row(300, 66, true, km: 55), row(600, 60, true, km: 62)], now: date(1000))
+        #expect(energy.visits.count == 1)
+        let drive = try #require(energy.visits.first)
+        #expect(drive.gap == nil && !drive.evOnly)
+        #expect(drive.distance == 15 && drive.points == 13)
+
+        var split = log([row(0, 70, km: 50), row(900, 57, km: 65)])
+        split.markEV(gap.id, enabled: true)
+        split.merge([row(300, 66, km: 55)], now: date(1000))
+        #expect(split.visits.count == 2)
+        #expect(split.visits.allSatisfy { !$0.evOnly })
+        #expect(split.visits.reduce(0) { $0 + $1.points } == 13)
+    }
+
+    @Test func missedMovementAndObservedDrivesNeverOverlap() throws {
+        let energy = log([row(0, 100, km: 0), row(1200, 97, true, km: 3), row(4800, 94, km: 6),
+                          row(6001, 92, true, km: 8), row(6100, 90, true, km: 10),
+                          row(9701, 81, true, km: 19), row(9800, 80, km: 20)])
+        let visits = energy.visits
+        #expect(Set(visits.map(\.id)).count == visits.count)
+        #expect(visits.filter { $0.gap != nil }.map(\.points) == [9, 2])
+        #expect(visits.reduce(0) { $0 + $1.points } == 20)
+        #expect(visits.compactMap(\.distance).reduce(0, +) == 20)
+        let direct = log([row(0, 80, true, km: 10), row(60, 77, true, km: 13),
+                          row(120, 75, false, .plugged, km: 15), row(180, 80, false, .chargingAC, km: 15)])
+        #expect(direct.visits.filter { $0.kind == .drive }.reduce(0) { $0 + $1.points } == 5)
+        #expect(direct.visits.filter { $0.kind == .charge }.map(\.points) == [5])
+    }
+
+    @Test func gapAtMidnightCountsOnTheReportingDayOnly() throws {
+        let energy = log([row(-80_000, 75, km: 10), row(0, 60, km: 30)])
+        let gap = try #require(energy.visits.first)
+        let before = DateInterval(start: date(-86_400), end: date(0))
+        let after = DateInterval(start: date(0), end: date(86_400))
+        #expect(!gap.overlaps(before) && gap.points(in: before) == 0)
+        #expect(gap.overlaps(after) && gap.points(in: after) == 15)
+    }
+
+    @Test func recoveryRejectsUnreliableReadingsAndSeparatesDistanceFromEnergy() throws {
+        let parked = row(0, 75, km: 200)
+        for next in [row(100, 70, km: 200), row(100, 72, km: 199), row(100, 60),
+                     row(100, nil, km: 210), row(100, -1, km: 210), row(100, 70, km: .infinity),
+                     row(100, 70, false, .unknown, km: 210), row(100, 70, false, .chargingAC, km: 210)] {
+            #expect(log([parked, next]).visits.allSatisfy { $0.gap == nil })
+        }
+        #expect(log([parked, row(100, 70, km: 150), row(120, 65, km: 200)]).visits.isEmpty)
+        for final in [75.0, 80.0] {
+            let gap = try #require(log([parked, row(500, final, km: 210)]).visits.first)
+            #expect(gap.distance == 10 && !gap.hasMeasurement && gap.points == 0)
+        }
+    }
+
     @Test func pricesDistinguishFreeFromUnsetAndRejectInvalidInput() {
         #expect(ElectricityRate(capacity: 20, price: 0, currency: "EUR")?.cost(points: 31) == 0)
         #expect(ElectricityRate(capacity: 20, price: nil, currency: "EUR")?.cost(points: 31) == nil)
@@ -146,5 +240,109 @@ import Testing
         for bad in ["", ".", "NaN", "3.2.5", "45k", "-0.3", "34 2", "1e6"] {
             #expect(ElectricityRate.parse(bad) == nil)
         }
+    }
+}
+
+extension EnergyTests {
+    private func report(_ time: Int, _ km: Double, _ soc: Double, _ fuel: Int? = 60,
+                        on: Bool = false, engine: Bool? = nil, lag: Int = 0,
+                        charge: ChargeState = .unplugged) -> EnergyReading {
+        EnergyReading(t: base + time, percent: soc, power: on, charge: charge, odometerKm: km,
+                      driveReportedAt: base + time - lag, fuelPercent: fuel, engineRunning: engine)
+    }
+
+    @Test func fuelEvidenceIsAnEstimateAndOwnersCanOverrideEitherWay() throws {
+        var energy = log([report(0, 100, 80), report(120, 101, 79, on: true), report(360, 105, 76)])
+        let drive = try #require(energy.visits.first)
+        #expect(drive.likelyEV && drive.includedInEV && !drive.evOnly)
+        #expect(drive.fuel?.first == 60 && drive.fuel?.last == 60)
+        energy.setMode(drive.id, .fuel)
+        energy = try JSONDecoder().decode(EnergyLog.self, from: JSONEncoder().encode(energy))
+        #expect(energy.visits.first?.includedInEV == false)
+        #expect(energy.visits.first?.mode == .fuel)
+        energy.setMode(drive.id, .electric)
+        #expect(energy.visits.first?.evOnly == true && energy.visits.first?.likelyEV == false)
+        energy.setMode(drive.id, .automatic)
+        #expect(energy.visits.first?.likelyEV == true)
+        energy.setMode(drive.id, .fuel)
+        energy.merge([], now: date(182 * 86400))
+        let encoded = try JSONEncoder().encode(energy)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("fuelDrives"))
+    }
+
+    @Test func intermediateChangesInvalidateFlatEndpoints() throws {
+        let begin = report(0, 100, 80)
+        let end = report(240, 105, 75)
+        let cases: [(EnergyReading, DriveFuel.Status)] = [
+            (report(120, 102, 78, 59, on: true), .changed),
+            (report(120, 102, 78, 61, on: true), .changed),
+            (report(120, 102, 78, 55, on: true), .possibleRefuel),
+            (report(120, 102, 78, on: true, engine: true), .engine),
+            (report(120, 102, 78, nil, on: true), .insufficient),
+            (report(120, 102, 78, 255, on: true), .insufficient),
+            (report(120, 102, 78, on: true, lag: 180), .insufficient),
+            (report(120, 102, 78, on: true, lag: 120), .insufficient),
+            (report(120, 102, 78, on: true, lag: -31), .insufficient),
+            (report(120, 106, 78, on: true), .insufficient),
+            (report(120, 100, 81, on: true), .insufficient)
+        ]
+        for (middle, expected) in cases {
+            let drive = try #require(log([begin, middle, end]).visits.first)
+            #expect(!drive.includedInEV)
+            #expect(drive.fuel?.status == expected)
+        }
+        let changed = log([begin, report(120, 102, 78, on: true), report(240, 105, 75, 59)])
+        #expect(changed.visits.first?.fuel?.status == .changed)
+    }
+
+    @Test func splitDrivesAroundARefillAndChargeWithoutNettingThem() throws {
+        let rows = [report(0, 100, 80), report(120, 102, 78, on: true), report(360, 105, 76),
+                    report(480, 105, 76, 86), report(600, 105, 76, 86, charge: .chargingAC),
+                    report(1800, 105, 88, 86), report(1920, 105, 88, 86, on: true),
+                    report(2040, 108, 85, 86, on: true), report(2200, 110, 84, 86)]
+        var energy = log(rows)
+        energy.merge(rows.reversed(), now: date(86_400))
+        let day = DateInterval(start: date(0), end: date(86_400))
+        let stops = energy.possibleRefuels(in: day)
+        #expect(stops.count == 1)
+        #expect(stops.first?.before == 60 && stops.first?.after == 86)
+        #expect(energy.possibleRefuels(in: DateInterval(start: date(0), end: date(480))).isEmpty)
+        #expect(energy.visits.map(\.points) == [4, 12, 4])
+        #expect(energy.visits.filter(\.includedInEV).reduce(0) { $0 + $1.points(in: day) } == 8)
+        #expect(energy.visits.filter(\.includedInEV).map { $0.fuel?.first } == [86, 60])
+        #expect(energy.visits.filter { $0.kind == .charge }.first?.fuel == nil)
+    }
+
+    @Test func groupRisingGaugeAtTheSameStopAndIgnoreNoise() throws {
+        let energy = log([report(0, 100, 75, 20), report(120, 100, 75, 23), report(240, 100, 75, 26),
+                          report(360, 100, 75, 60), report(480, 100, 75, 61), report(600, 105, 71, 60),
+                          report(720, 105, 71, 62), report(840, 105, 71, 64), report(960, 110, 68, 65)])
+        let stops = energy.possibleRefuels(in: DateInterval(start: date(0), end: date(1200)))
+        #expect(stops.count == 1)
+        #expect(stops.first?.id == date(240))
+        #expect(stops.first?.before == 20 && stops.first?.after == 61)
+    }
+
+    @Test func requireMeaningfulDistanceBatteryDropAndCoverage() throws {
+        let start = report(0, 100, 80)
+        let moving = report(120, 102, 78, on: true)
+        let end = report(300, 105, 75)
+        for rows in [[start, moving], [moving, end], [start, moving, report(800, 105, 75)],
+                     [start, report(120, 100, 79, on: true), report(300, 100, 78)],
+                     [start, moving, report(300, 105, 81)], [start, report(800, 105, 75)],
+                     [start, report(240, 105, 75, charge: .scheduled)],
+                     [row(0, 80, km: 100), moving, end], [start, moving, row(300, 75, km: 105)]] {
+            #expect(log(rows).visits.allSatisfy { !$0.includedInEV })
+        }
+        let morning = log([start, report(36_000, 100, 80, on: true), report(36_180, 105, 75)])
+        #expect(morning.visits.first?.likelyEV == true)
+        var gapLog = log([start, end])
+        let gap = try #require(gapLog.visits.first)
+        #expect(gap.gap != nil && gap.likelyEV)
+        gapLog.setMode(gap.id, .fuel)
+        gapLog = try JSONDecoder().decode(EnergyLog.self, from: JSONEncoder().encode(gapLog))
+        #expect(gapLog.visits.first?.includedInEV == false)
+        gapLog.merge([moving], now: date(600))
+        #expect(gapLog.visits.first?.likelyEV == true)
     }
 }

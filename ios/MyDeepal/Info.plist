@@ -33,7 +33,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>My Deepal reads the 12 V battery, fault codes and engine data from your OBD dongle over Bluetooth.</string>
+	<string>My Deepal reads battery, fault code and engine data from your OBD dongle over Bluetooth.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

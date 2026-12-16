@@ -25,10 +25,17 @@ final class DiagnosticsModel {
         var at: Date
     }
 
+    struct Charge: Codable, Equatable {
+        let percent: Double
+        let at: Date
+    }
+
     private(set) var phase: Phase {
         didSet {
             if phase != .live {
                 reading = OBDReading()
+                batteryRequest = nil
+                batteryNote = nil
                 checkingCodes = false
                 codesWanted = false
             }
@@ -40,6 +47,19 @@ final class DiagnosticsModel {
     /// The latest reading taken with the car asleep, which is the one that tells how full the battery is.
     private(set) var resting: Resting?
     private(set) var reading = OBDReading()
+    private(set) var lastCharge: Charge?
+    func chargeIsLive(at now: Date) -> Bool {
+        guard phase == .live, reading.driveBattery != nil, let lastCharge else { return false }
+        return (0...25).contains(now.timeIntervalSince(lastCharge.at))
+    }
+    private(set) var batterySample: S05BatterySample?
+    private(set) var batteryNote: String?
+    private var batteryRequest: UUID?
+    var checkingBattery: Bool { batteryRequest != nil }
+    var canCheckBattery: Bool {
+        phase == .live && reading.roadSpeed == 0 && (TwelveVolt.chargingFrom..<17).contains(voltage ?? 0) && !checkingBattery
+    }
+
     private(set) var codes: [TroubleCode] = []
     private(set) var codesCheckedAt: Date?
     private(set) var checkingCodes = false
@@ -70,6 +90,8 @@ final class DiagnosticsModel {
     private struct Keys {
         let prefix: String
         var enabled: String { prefix + "obd.enabled" }
+        var charge: String { prefix + "obd.charge" }
+        var battery: String { prefix + "obd.s05Battery" }
         var resting: String { prefix + "obd.resting" }
         var codes: String { prefix + "obd.codes" }
         var log: String { prefix + "obd.log" }
@@ -90,6 +112,8 @@ final class DiagnosticsModel {
         self.link = link
         self.defaults = defaults
         phase = defaults.bool(forKey: keys.enabled) ? .idle : .setup
+        lastCharge = Self.load(Charge.self, keys.charge, defaults)
+        batterySample = Self.load(S05BatterySample.self, keys.battery, defaults)
         resting = Self.load(Resting.self, keys.resting, defaults)
         log = Self.load(FuelLog.self, keys.log, defaults) ?? FuelLog()
         if let saved = Self.load(SavedCodes.self, keys.codes, defaults) {
@@ -137,6 +161,7 @@ final class DiagnosticsModel {
     /// The tab came into view or left it (switching tabs, locking the phone).
     func setVisible(_ now: Bool) {
         visible = now
+        if !now { batteryRequest = nil }
         if now {
             if isSetUp, session == nil, phase != .parked { start() }
         } else if phase == .parked {
@@ -168,6 +193,13 @@ final class DiagnosticsModel {
         save()
     }
 
+    /// Queue a single pass on the same serial connection as the engine and code reads.
+    func checkBattery() {
+        guard visible, canCheckBattery else { return }
+        batteryNote = nil
+        batteryRequest = UUID()
+    }
+
     func checkCodes() {
         guard phase == .live else { return }
         codesWanted = true
@@ -190,7 +222,10 @@ final class DiagnosticsModel {
     func forgetDongle() {
         stop()
         link.forget()
-        for key in [keys.enabled, keys.resting, keys.codes] { defaults.removeObject(forKey: key) }
+        for key in [keys.enabled, keys.resting, keys.codes, keys.battery, keys.charge] { defaults.removeObject(forKey: key) }
+        lastCharge = nil
+        batterySample = nil
+        batteryNote = nil
         resting = nil
         codes = []
         codesCheckedAt = nil
@@ -207,7 +242,13 @@ final class DiagnosticsModel {
         if keepTripOnce { keepTripOnce = false } else { trip = TripMeter() }
         do {
             try await link.open()
-            for command in OBDCommand.setup { _ = try await ask(command) }
+            // A previous connection may have ended while the battery filter was active.
+            for command in OBDCommand.setup {
+                try Task.checkCancellation()
+                let reply = try await link.send(command)
+                try Task.checkCancellation()
+                if command == .reset && !ELM.resetConfirmed(in: reply) { throw LinkError.disconnected }
+            }
             var force = force
             while true {
                 try Task.checkCancellation()
@@ -234,9 +275,14 @@ final class DiagnosticsModel {
             }
         } catch is CancellationError {
             return // stop() already put things away
+        } catch is S05BatteryCheck.Failure {
+            guard !Task.isCancelled else { return }
+            phase = .failed("The dongle could not switch back to standard OBD. Reconnect to reset it.")
         } catch let error as LinkError {
+            guard !Task.isCancelled else { return }
             phase = Self.phase(for: error)
         } catch {
+            guard !Task.isCancelled else { return }
             phase = .failed("The dongle stopped answering.")
         }
         link.close()
@@ -257,9 +303,15 @@ final class DiagnosticsModel {
         }
         recordTrip(at: Date())
         try await readCodes()
+        #if DEBUG
+        if let fixture = link as? FixtureLink, fixture.scenario.hasPrefix("pack") { checkBattery() }
+        #endif
         var turn = 0
         while true {
             try Task.checkCancellation()
+            if let id = batteryRequest {
+                try await readBattery(id)
+            }
             for pid in Self.fast {
                 try await read(pid)
                 if misses >= 4 { return }
@@ -277,6 +329,29 @@ final class DiagnosticsModel {
                 phase = .parked
                 return
             }
+        }
+    }
+
+    private func readBattery(_ id: UUID) async throws {
+        let result = try await S05BatteryCheck.run(active: {
+            self.visible && self.batteryRequest == id && self.phase == .live &&
+                Date().timeIntervalSince(self.lastMoved) < Self.parkedAfter
+        }, send: link.send)
+        try Task.checkCancellation()
+        guard batteryRequest == id else { return }
+        batteryRequest = nil
+        switch result {
+        case .sample(let sample):
+            batterySample = sample
+            Self.store(sample, keys.battery, defaults)
+        case .notReady:
+            batteryNote = "The car needs to be on and stationary for a battery scan."
+        case .unsupportedAdapter:
+            batteryNote = "The dongle declined the S05 settings. Standard OBD readings are still available."
+        case .noReadings:
+            batteryNote = "No S05 pack data returned. Standard OBD is still connected."
+        case .interrupted:
+            batteryNote = "Scan paused. Reconnect to try again."
         }
     }
 
@@ -305,6 +380,9 @@ final class DiagnosticsModel {
     private func read(_ pid: OBDPID) async throws {
         if let data = ELM.data(for: pid, in: try await ask(.read(pid))) {
             reading.apply(pid, data)
+            if pid == .driveBattery, let percent = reading.driveBattery {
+                lastCharge = Charge(percent: percent, at: Date())
+            }
             misses = 0
         } else {
             reading.clear(pid)
@@ -348,7 +426,10 @@ final class DiagnosticsModel {
     /// One command; an answer that never comes counts as an empty one, so a single lost reply does not end the session.
     private func ask(_ command: OBDCommand) async throws -> String {
         do {
-            return try await link.send(command)
+            try Task.checkCancellation()
+            let response = try await link.send(command)
+            try Task.checkCancellation()
+            return response
         } catch LinkError.timeout {
             return ""
         }
@@ -367,6 +448,7 @@ final class DiagnosticsModel {
 
     private func save() {
         lastSaved = Date()
+        Self.store(lastCharge, keys.charge, defaults)
         Self.store(resting, keys.resting, defaults)
         Self.store(log, keys.log, defaults)
         Self.store(codesCheckedAt.map { SavedCodes(codes: codes, at: $0) }, keys.codes, defaults)

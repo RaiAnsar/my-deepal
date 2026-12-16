@@ -27,8 +27,8 @@ struct RootView: View {
             Tab("Energy", systemImage: "bolt.fill", value: Section.energy) {
                 EnergyView(model: model)
             }
-            Tab("Diagnostics", systemImage: "engine.combustion.fill", value: Section.diagnostics) {
-                DiagnosticsView(model: diagnostics)
+            Tab("Diagnostics", systemImage: "waveform.path.ecg", value: Section.diagnostics) {
+                DiagnosticsView(model: diagnostics, rate: model.energy.log.rate)
             }
         }
         .task(id: scenePhase == .active && model.isConfigured && selection != .diagnostics) {

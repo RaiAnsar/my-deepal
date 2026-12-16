@@ -7,9 +7,9 @@ Native SwiftUI design system for the **My Deepal** iPhone app (`ios/MyDeepal/`) 
 - **Adaptive Automotive Utility:** Cool mineral daylight palette in Light Mode and obsidian-graphite night palette in Dark Mode, following iPhone appearance (`Match iPhone`) by default with explicit `Light` and `Dark` overrides in Settings.
 - **Vehicle overview** pairs a large combined range and lock status with the layered S05. The status line doubles as a shortcut to mileage. Electric and fuel gauges share one baseline below the car. Charge rate and finish time appear only while plugged in. The Tires button switches to the overhead view and preserves the preference. A pressure alarm overrides the angle until it clears.
 - **Energy history** keeps visits, mileage and the weekly chart on a separate tab. The chart uses teal for net battery use and green for energy added. Visit detail shows the complete interval, with an explicit EV-only switch for drives. The rate editor uses native number entry and a searchable currency list.
-- **Consistent Native Controls:** 100% native iOS 26 controls, Liquid Glass navigation chrome and toast capsules, and uniform native automotive SF Symbols (no custom wireframe canvases or redundant section subtitles).
+- **Consistent Native Controls:** 100% native iOS 26 controls, Liquid Glass navigation chrome and rounded messages with their own space above the tab bar, and uniform native automotive SF Symbols (no custom wireframe canvases or redundant section subtitles).
 
-- **Three tabs** cover `Car` (cloud state and controls), `Energy` (usage, charging, distance and costs) and `Diagnostics` (OBD dongle: 12 V battery, fault codes, range extender, drive log). Diagnostics uses the same cards, caption-weight card titles (`CardTitle`) and label-over-value readings (`Reading`) in two- and three-column rows split by hairlines; warning and alarm tints appear only on a low battery or a stored fault code.
+- **Three tabs** cover Car, Energy and Diagnostics. Lead Diagnostics with live OBD charge and optional estimated kWh. Mute and date the last reading when offline. Keep the on-demand S05 scan separate, with its own timestamp and dashes for missing data. Use label-over-value rows that stack for larger text. Follow with 12 V readings, fault codes, the range extender and the drive log.
 
 ## Color Tokens (`Assets.xcassets` + `Theme.swift`)
 

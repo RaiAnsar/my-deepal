@@ -18,7 +18,22 @@ protocol ELMLink: AnyObject {
     func forget()
 }
 
-/// An ELM327 dongle over Bluetooth LE: service FFF0, one characteristic to write to and one that notifies.
+/// Keep discovery scoped to known dongles. The vLinker UART is shared with other
+/// accessories, so also require the adapter's advertised iOS name for that service.
+/// https://buildforpeople.dev/docs/opencarmind/hardware/adapters.html
+@MainActor enum DongleBLE {
+    static let standard = CBUUID(string: "FFF0")
+    static let vLinker = CBUUID(string: "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2")
+    static let serial = CBUUID(string: "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F")
+    static let services = [standard, vLinker]
+
+    static func accepts(_ advertised: [CBUUID], name: String?) -> Bool {
+        advertised.contains(standard) ||
+            (advertised.contains(vLinker) && name?.uppercased() == "VLINKER MC-IOS")
+    }
+}
+
+/// An ELM327-compatible dongle over Bluetooth LE.
 @MainActor
 final class BLELink: NSObject, ELMLink {
     private let savedKey: String
@@ -26,7 +41,6 @@ final class BLELink: NSObject, ELMLink {
         savedKey = prefix + "obd.dongle"
         super.init()
     }
-    private let service = CBUUID(string: "FFF0")
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -106,7 +120,7 @@ final class BLELink: NSObject, ELMLink {
         if let saved, let known = central.retrievePeripherals(withIdentifiers: [saved]).first {
             connect(known)
         } else {
-            central.scanForPeripherals(withServices: [service])
+            central.scanForPeripherals(withServices: DongleBLE.services)
         }
     }
 
@@ -147,15 +161,20 @@ extension BLELink: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDiscover found: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard peripheral == nil, opening != nil else { return }
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? found.name
+        guard DongleBLE.accepts(services, name: name) else { return }
         central.stopScan()
         connect(found)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {
-        connected.discoverServices([service])
+        guard connected === peripheral, opening != nil else { return }
+        connected.discoverServices(DongleBLE.services)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: (any Error)?) {
+        guard failed === peripheral else { return }
         finishOpen(.failure(LinkError.notFound))
     }
 
@@ -170,15 +189,19 @@ extension BLELink: @preconcurrency CBCentralManagerDelegate {
 
 extension BLELink: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
-        guard let found = peripheral.services?.first(where: { $0.uuid == service }) else {
+        guard peripheral === self.peripheral, opening != nil else { return }
+        let services = peripheral.services ?? []
+        guard let found = services.first(where: { $0.uuid == DongleBLE.standard }) ??
+                services.first(where: { $0.uuid == DongleBLE.vLinker }) else {
             finishOpen(.failure(LinkError.notFound))
             return
         }
-        peripheral.discoverCharacteristics(nil, for: found)
+        peripheral.discoverCharacteristics(found.uuid == DongleBLE.vLinker ? [DongleBLE.serial] : nil, for: found)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
-        let all = service.characteristics ?? []
+        guard peripheral === self.peripheral, opening != nil else { return }
+        let all = (service.characteristics ?? []).filter { service.uuid == DongleBLE.standard || $0.uuid == DongleBLE.serial }
         let reader = all.first { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
         let canWrite: (CBCharacteristic) -> Bool = { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }
         writer = all.first { canWrite($0) && $0.uuid != reader?.uuid } ?? all.first(where: canWrite)
@@ -190,7 +213,8 @@ extension BLELink: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
-        if error != nil {
+        guard peripheral === self.peripheral, opening != nil else { return }
+        if error != nil || !characteristic.isNotifying {
             finishOpen(.failure(LinkError.notFound))
             return
         }
@@ -199,7 +223,7 @@ extension BLELink: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
-        guard let value = characteristic.value else { return }
+        guard peripheral === self.peripheral, reply != nil, let value = characteristic.value else { return }
         buffer.append(value)
         // ">" is the dongle's prompt: the answer is complete.
         if buffer.contains(0x3E) { finishReply(.success(String(decoding: buffer, as: UTF8.self))) }

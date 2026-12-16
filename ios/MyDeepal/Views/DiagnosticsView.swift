@@ -1,9 +1,10 @@
 import DeepalKit
 import SwiftUI
 
-/// What the OBD dongle reads: the 12 V battery, fault codes, the range-extender engine and the drive's petrol use.
+/// Nearby readings from the car, with a separate on-demand S05 pack snapshot.
 struct DiagnosticsView: View {
     @Bindable var model: DiagnosticsModel
+    let rate: ElectricityRate?
     @State private var confirmReset = false
 
     var body: some View {
@@ -27,22 +28,50 @@ struct DiagnosticsView: View {
 
     @ViewBuilder private var content: some View {
         if model.phase == .setup {
-            ContentUnavailableView {
-                Label("Read the car directly", systemImage: "engine.combustion.fill")
-            } description: {
-                Text("With a Bluetooth OBD dongle in the port under the dashboard, this shows the 12 V battery, fault codes and the range-extender engine while you are near the car. It only reads. It cannot change anything on the car.")
-            } actions: {
-                Button("Connect dongle") { model.connectFirstTime() }
+            VStack(alignment: .leading, spacing: 16) {
+                VehicleArtwork(openings: nil)
+                    .frame(maxHeight: 166)
+                    .frame(maxWidth: .infinity)
+                    .background(LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(0.09)],
+                                               startPoint: .top, endPoint: .bottom))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Connect to your car").font(.title2.bold())
+                    Text("Plug a Bluetooth LE OBD dongle into the port under the dashboard. Stay near the car with Bluetooth on.")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                    Button { model.connectFirstTime() } label: {
+                        Label("Connect dongle", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                    }
                     .buttonStyle(.borderedProminent)
+                }
+                .padding([.horizontal, .bottom], 16)
             }
-            .padding(.top, 40)
+            .clipShape(.rect(cornerRadius: Theme.cardRadius))
+            .card(padding: 0)
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Drive battery and cell voltages", systemImage: "bolt.car.fill")
+                Label("12 V battery and fault codes", systemImage: "minus.plus.batteryblock.fill")
+                Label("Range extender and petrol use", systemImage: "fuelpump.fill")
+                HairlineDivider()
+                Text("Read-only. S05 battery data depends on your car and dongle. Scans stay on this iPhone.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
+            .font(.subheadline.weight(.medium))
+            .labelStyle(.titleAndIcon)
+            .card()
         } else {
             LinkLine(model: model)
             problem
+            if model.phase == .live || model.batterySample != nil || model.lastCharge != nil {
+                DriveBatteryCard(model: model, rate: rate)
+            }
             TwelveVoltCard(model: model)
             FaultCodesCard(model: model)
-            EngineCard(model: model)
-            DriveCard(model: model) { confirmReset = true }
+            if model.phase == .live || model.phase == .asleep { EngineCard(model: model) }
+            if model.phase == .live || model.log.km > 0 || model.trip.seconds > 0 {
+                DriveCard(model: model) { confirmReset = true }
+            }
         }
     }
 
@@ -89,8 +118,10 @@ private struct LinkLine: View {
             } else {
                 Circle().fill(dot).frame(width: 7, height: 7)
             }
-            Text(text).lineLimit(2)
+            Text(text)
             Spacer(minLength: 0)
+            Label("Read only", systemImage: "lock.fill")
+                .font(.caption.weight(.medium))
         }
         .font(.footnote.weight(.medium))
         .foregroundStyle(Theme.muted)
@@ -108,8 +139,8 @@ private struct LinkLine: View {
     private var text: String {
         switch model.phase {
         case .connecting: "Looking for the dongle…"
-        case .live: model.reading.engineRunning == true ? "Connected · Engine running" : "Connected · Car responding"
-        case .asleep: (model.voltage ?? 0) >= TwelveVolt.chargingFrom ? "Connected · The car is not answering" : "Connected · Car is asleep"
+        case .live: model.reading.engineRunning == true ? "OBD · Engine running" : "OBD connected"
+        case .asleep: (model.voltage ?? 0) >= TwelveVolt.chargingFrom ? "Connected · The car is not answering" : "OBD · Car asleep"
         case .parked: "Paused"
         default: "Not connected"
         }
@@ -169,6 +200,168 @@ private struct Reading: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label): \(value ?? "no reading")")
+    }
+}
+
+// MARK: High-voltage battery
+
+private struct DriveBatteryCard: View {
+    let model: DiagnosticsModel
+    let rate: ElectricityRate?
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var explain = false
+
+    private var row: AnyLayout {
+        size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                         : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Drive battery", systemImage: "bolt.car.fill").font(.headline)
+                    Spacer(minLength: 4)
+                    Button { explain = true } label: {
+                        Image(systemName: "info.circle").frame(width: 44, height: 44)
+                    }
+                    .padding(.trailing, -10)
+                    .accessibilityLabel("About battery readings")
+                }
+                if let charge = model.lastCharge {
+                    TimelineView(.periodic(from: .now, by: 5)) { clock in
+                        let live = model.chargeIsLive(at: clock.date)
+                        row {
+                            Text(charge.percent.formatted(.number.precision(.fractionLength(1))) + "%")
+                                .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                                .foregroundStyle(live ? Color.primary : Theme.muted)
+                            VStack(alignment: .leading, spacing: 5) {
+                                if !live {
+                                    Text("Last OBD · " + charge.at.formatted(date: .abbreviated, time: .shortened))
+                                } else if let rate {
+                                    Text("OBD charge · ≈ " + rate.kWh(points: charge.percent).formatted(.number.precision(.fractionLength(1))) + " kWh")
+                                } else {
+                                    Text("OBD charge")
+                                }
+                                LevelBar(fraction: charge.percent / 100, color: live ? .accentColor : Theme.muted, height: 8)
+                            }
+                            .font(.caption.weight(.medium)).foregroundStyle(Theme.muted)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                if model.phase == .live {
+                    scanControl
+                }
+                if let note = model.batteryNote {
+                    Text(note).font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
+            .background(LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(0.08)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+
+            if let sample = model.batterySample {
+                snapshot(sample).padding(16)
+            }
+        }
+        .clipShape(.rect(cornerRadius: Theme.cardRadius))
+        .card(padding: 0)
+        .sheet(isPresented: $explain) {
+            NavigationStack {
+                List {
+                    Section("Charge") {
+                        Text("OBD charge updates while connected. The S05 scan reads the battery controller separately, so the two percentages can differ.")
+                        Text("Estimated kWh uses the OBD percentage and the battery size you set in Energy. The car may reserve part of that energy.")
+                    }
+                    Section("Cell spread") {
+                        Text("The difference between the highest and lowest cell voltages in a scan. Load, charge and temperature can affect the gap. This scan cannot measure the health of individual cells.")
+                    }
+                    Section("Power and pack health") {
+                        Text("Power is voltage times current. The sign follows the S05 community profile. Current direction and the pack health formula are unverified on this model. Don’t use them to judge degradation or remaining capacity.")
+                    }
+                    Section("On this iPhone") {
+                        Text("The last OBD charge and latest successful scan stay on this iPhone until you forget the dongle. A dash means the car didn’t provide a usable value.")
+                    }
+                }
+                .navigationTitle("Battery readings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { explain = false } }
+            }
+            .appAppearance()
+        }
+    }
+
+    @ViewBuilder private var scanControl: some View {
+        if model.checkingBattery {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Reading the battery…").font(.subheadline.weight(.medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        } else if model.canCheckBattery {
+            Button { model.checkBattery() } label: {
+                Label(model.batterySample == nil ? "Scan S05 battery" : "Scan again", systemImage: "waveform.path.ecg")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: Theme.controlRadius))
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityHint("Reads pack, cell and temperature values once.")
+            if model.batterySample == nil && model.batteryNote == nil {
+                Text("Check cell voltages, pack power and temperatures.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
+        } else {
+            Text("Scan when the car is on and stationary.")
+                .font(.footnote).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func snapshot(_ sample: S05BatterySample) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            row {
+                Text("Last successful scan").font(.subheadline.weight(.semibold))
+                Text(sample.at.formatted(date: .abbreviated, time: .standard))
+                    .font(.caption).foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: size >= .xxLarge ? .leading : .trailing)
+            }
+            if sample.count < S05BatteryField.allCases.count {
+                Text("Partial scan · \(sample.count) of \(S05BatteryField.allCases.count) readings available")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
+            row {
+                Reading(label: "Voltage", value: sample[.voltage].map(Format.volts))
+                Reading(label: "Current", value: sample[.current].map(Format.amps))
+                Reading(label: "Power", value: sample.powerKW.map { String(format: "%.2f kW", $0) })
+            }
+            HairlineDivider()
+            row {
+                Reading(label: "Lowest cell", value: sample[.cellLow].map { String(format: "%.3f V", $0 / 1000) })
+                Reading(label: "Highest cell", value: sample[.cellHigh].map { String(format: "%.3f V", $0 / 1000) })
+                Reading(label: "Spread", value: sample.spreadMV.map { "\($0) mV" })
+                    .foregroundStyle(Color.accentColor)
+            }
+            HairlineDivider()
+            row {
+                Reading(label: "Coolest", value: sample[.tempLow].map { Format.degrees($0) + "C" })
+                Reading(label: "Warmest", value: sample[.tempHigh].map { Format.degrees($0) + "C" })
+                Reading(label: "Pack charge", value: sample[.charge].map(Format.percent))
+            }
+            HairlineDivider()
+            row {
+                Text("Pack health · Unverified")
+                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.muted)
+                Text(sample[.healthCandidate].map { String(format: "%.1f%%", $0) } ?? "–")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: size >= .xxLarge ? .leading : .trailing)
+            }
+            .accessibilityElement(children: .combine)
+            Text("Experimental S05 profile. Individual cell health is unavailable.")
+                .font(.caption).foregroundStyle(Theme.muted)
+        }
+        .monospacedDigit()
     }
 }
 

@@ -300,7 +300,7 @@ struct SettingsView: View {
         } header: {
             Text("OBD dongle")
         } footer: {
-            Text("Forgetting it clears the saved fault codes and resting voltage. The Diagnostics tab then asks for a dongle again.")
+            Text("Forgetting it clears saved battery readings and fault codes. The Diagnostics tab then asks for a dongle again.")
         }
         .listRowBackground(Theme.surface)
     }

@@ -43,8 +43,10 @@ public enum OBDPID: UInt8, Sendable, CaseIterable {
 public enum OBDCommand: Sendable, Hashable {
     // These stay inside the dongle.
     case reset, echoOff, linefeedsOff, spacesOff, headersOn, protocolCAN, adapterVoltage
+    case batteryHeader, batteryFilter, standardHeader, standardFilter
     // These ask the car to report something.
     case read(OBDPID)
+    case battery(S05BatteryField)
     case storedCodes, pendingCodes, permanentCodes
 
     public var wire: String {
@@ -56,6 +58,11 @@ public enum OBDCommand: Sendable, Hashable {
         case .headersOn: "ATH1"
         case .protocolCAN: "ATSP6" // CAN, 11-bit identifiers, 500 kbit/s
         case .adapterVoltage: "ATRV"
+        case .batteryHeader: "ATSH7A1"
+        case .batteryFilter: "ATCRA7A9"
+        case .standardHeader: "ATSH7DF"
+        case .standardFilter: "ATCRA"
+        case .battery(let field): String(format: "22F2%02X", field.rawValue)
         case .read(let pid): String(format: "01%02X", pid.rawValue)
         case .storedCodes: "03"
         case .pendingCodes: "07"
@@ -66,7 +73,7 @@ public enum OBDCommand: Sendable, Hashable {
     /// True when the command only talks to the dongle and puts nothing on the car's wiring.
     public var staysInDongle: Bool {
         switch self {
-        case .read, .storedCodes, .pendingCodes, .permanentCodes: false
+        case .read, .battery, .storedCodes, .pendingCodes, .permanentCodes: false
         default: true
         }
     }
@@ -85,6 +92,13 @@ public enum OBDCommand: Sendable, Hashable {
 // MARK: Reading the dongle's text
 
 public enum ELM {
+    /// Reset is the boundary between sessions, including after an interrupted pack scan.
+    public static func resetConfirmed(in text: String) -> Bool {
+        let lines = text.uppercased().split { $0.isNewline || $0 == ">" }
+        guard let banner = lines.last?.trimmingCharacters(in: .whitespaces) else { return false }
+        return ["ELM327", "ELM329", "OBDLINK", "STN", "VLINKER"].contains { banner.hasPrefix($0) }
+    }
+
     /// What one of the car's computers sent, with a multi-frame answer joined into one.
     public struct Answer: Sendable, Equatable {
         public var sender: UInt16
@@ -96,7 +110,7 @@ public enum ELM {
     public static func answers(in text: String) -> [Answer] {
         var partial: [UInt16: (need: Int, bytes: [UInt8])] = [:]
         var done: [Answer] = []
-        for raw in text.split(whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == ">" }) {
+        for raw in text.split(whereSeparator: { $0.isNewline || $0 == ">" }) {
             let line = raw.filter { !$0.isWhitespace }
             guard line.count >= 5, line.count % 2 == 1, line.allSatisfy(\.isHexDigit),
                   let sender = UInt16(line.prefix(3), radix: 16) else { continue }
@@ -144,7 +158,7 @@ public enum ELM {
 
     /// The dongle's own voltage reading ("13.6V").
     public static func voltage(in text: String) -> Double? {
-        for raw in text.split(whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == ">" }) {
+        for raw in text.split(whereSeparator: { $0.isNewline || $0 == ">" }) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasSuffix("V"), let value = Double(line.dropLast()), value > 0, value < 40 { return value }
         }

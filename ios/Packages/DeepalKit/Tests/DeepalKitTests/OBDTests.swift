@@ -7,12 +7,16 @@ import Testing
     @Test func nothingThatWritesCanBeSent() {
         var all: [OBDCommand] = OBDCommand.setup + [.adapterVoltage, .storedCodes, .pendingCodes, .permanentCodes]
         all += OBDPID.allCases.map(OBDCommand.read)
+        all += [.batteryHeader, .batteryFilter, .standardHeader, .standardFilter]
+        all += S05BatteryField.allCases.map(OBDCommand.battery)
+        let batteryReads: Set<String> = ["22F22F", "22F228", "22F229", "22F250", "22F251", "22F252", "22F253", "22F27D"]
+        #expect(Set(S05BatteryField.allCases.map { OBDCommand.battery($0).wire }) == batteryReads)
         for command in all {
             let wire = command.wire
             let adapter = wire.hasPrefix("AT")
             let readValue = wire.count == 4 && wire.hasPrefix("01")
             let readCodes = ["03", "07", "0A"].contains(wire)
-            #expect(adapter || readValue || readCodes, "unexpected command \(wire)")
+            #expect(adapter || readValue || readCodes || batteryReads.contains(wire), "unexpected command \(wire)")
             #expect(command.staysInDongle == adapter)
         }
         #expect(OBDCommand.read(.engineSpeed).wire == "010C")

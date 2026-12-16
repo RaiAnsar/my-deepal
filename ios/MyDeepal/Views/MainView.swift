@@ -77,7 +77,7 @@ struct MainView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let toast = model.toast {
                 ToastView(toast: toast)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))

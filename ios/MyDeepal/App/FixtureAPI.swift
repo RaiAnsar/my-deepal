@@ -124,6 +124,41 @@ actor FixtureAPI: ServiceAPI {
         if let sampleHistory { return sampleHistory }
         let calendar = Calendar.current
         let now = Date()
+        if variant == "fuel" {
+            let end = Int(now.timeIntervalSince1970)
+            func reading(_ minutes: Int, _ km: Double, _ level: Double, _ fuel: Int,
+                         on: Bool = false, engine: Bool = false, charge: ChargeState = .unplugged) -> EnergyReading {
+                let t = end - minutes * 60
+                return EnergyReading(t: t, percent: level, power: on, charge: charge, odometerKm: km,
+                                     driveReportedAt: t, fuelPercent: fuel, engineRunning: engine)
+            }
+            let rows = [
+                reading(0, 1055.9, 66, 67),
+                reading(6, 1050, 72, 67, on: true),
+                reading(12, 1043.5, 76, 67, on: true),
+                reading(14, 1043.5, 76, 67),
+                reading(42, 1043.5, 66, 67, charge: .chargingAC),
+                reading(44, 1043.5, 66, 67),
+                reading(50, 1043.5, 66, 23),
+                reading(56, 1039, 68, 24, on: true, engine: true),
+                reading(60, 1035.1, 70, 24)
+            ]
+            sampleHistory = rows
+            return rows
+        }
+        if variant == "recovered" {
+            let end = Int(now.timeIntervalSince1970)
+            let span = min(8 * 3600, Int(now.timeIntervalSince(calendar.startOfDay(for: now))))
+            let start = end - max(10, span)
+            let rows: [EnergyReading] = [
+                .init(t: end, percent: 60, power: true, charge: .unplugged, odometerKm: 1055.9),
+                .init(t: end - 2, percent: 60, power: false, charge: .scheduled, odometerKm: 1055.9),
+                .init(t: start + 2, percent: 71, power: false, charge: .unplugged, odometerKm: 1043.4),
+                .init(t: start, percent: 71, power: true, charge: .unplugged, odometerKm: 1043.4),
+            ]
+            sampleHistory = rows
+            return rows
+        }
         var rows: [EnergyReading] = []
         var km = 1055.9
         // Build backwards so the newest odometer matches the dashboard.

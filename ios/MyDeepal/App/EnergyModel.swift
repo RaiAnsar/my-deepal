@@ -85,8 +85,9 @@ final class EnergyModel {
             let old = log
             log.merge(history)
             #if DEBUG
-            if AppEnvironment.isFixtureMode && lastFetch == nil {
+            if AppEnvironment.isFixtureMode && lastFetch == nil && !ProcessInfo.processInfo.arguments.contains("fuel") {
                 for visit in log.visits where visit.kind == .drive && (visit.distance ?? 0) < 15 {
+                    if visit.gap != nil && !ProcessInfo.processInfo.arguments.contains("-fixtureEV") { continue }
                     log.markEV(visit.id, enabled: true)
                 }
             }
@@ -106,8 +107,8 @@ final class EnergyModel {
         save()
     }
 
-    func markEV(_ visit: EnergyVisit, enabled: Bool) {
-        log.markEV(visit.id, enabled: enabled)
+    func setMode(_ visit: EnergyVisit, _ mode: EnergyVisit.Mode) {
+        log.setMode(visit.id, mode)
         visits = log.visits
         save()
     }
