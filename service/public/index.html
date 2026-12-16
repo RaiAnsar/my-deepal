@@ -11,6 +11,8 @@
 <link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/style.css">
 <title>My Deepal</title>
+<script src="/energy.js" defer></script>
+<script src="/dashboard.js" defer></script>
 <script src="/client.js" defer></script>
 </head>
 <body>
@@ -42,6 +44,7 @@
     <label class="consent" id="privacy" hidden><input type="checkbox" id="consent">I agree to Acefina using my Changan session to read my car and send requested controls. The service keeps the session, car reports and alerts for up to 30 days after sign-in. Signing out deletes them. Only the latest sign-in stays active.</label>
     <button class="primary">Send email code</button>
   </form>
+  <button type="button" class="link" id="clearLocal" hidden>Delete earlier energy data on this device</button>
   <form id="verify" hidden>
     <p id="destination"></p>
     <label>Email code<input autocomplete="one-time-code" inputmode="numeric" id="code" required></label>
@@ -53,27 +56,53 @@
 <section id="car" hidden>
   <div class="row"><h1 id="name"></h1><button id="refresh" class="link">Refresh</button></div>
   <p id="updated"></p>
+  <div id="overview">
   <article class="hero">
-    <img src="/car.png" width="106" alt="">
-    <small>Electric range</small><h2><span id="range"></span> <em>km</em></h2>
-    <strong id="percent"></strong><progress max="100" aria-label="Battery"></progress>
-    <p id="charging"></p>
-    <div class="metrics">
-      <div><small>Odometer</small><b id="odo"></b></div>
-      <div><small>Fuel range</small><b id="fuel"></b></div>
-      <div><small>Doors</small><b id="lock"></b></div>
+    <div class="range"><div><small id="rangeLabel">Total range</small><h2><span id="range"></span> <em>km</em></h2>
+      <b id="lock"></b></div><div class="vehicle" aria-hidden="true"></div></div>
+    <div class="pair">
+      <div><small>Electric · <span id="electric"></span></small><b id="percent"></b><progress id="batteryBar" max="100" aria-label="Battery"></progress></div>
+      <div id="fuelTank"><small>Fuel · <span id="fuel"></span></small><b id="fuelLevel"></b><progress id="fuelBar" max="100" aria-label="Fuel"></progress></div>
     </div>
+    <div class="row"><small id="charging"></small><b id="odo"></b></div>
   </article>
+  <div id="quick" class="row"><button id="tires">Tires</button><button id="flash">Flash</button><button id="horn">Horn</button><button id="find">Find car</button></div>
+  <article id="pressure" hidden><div class="row"><h3>Tire pressure</h3><small>PSI · last report</small></div><div class="pair" id="wheels"></div></article>
   <article id="climate">
     <div class="row"><h3>Climate</h3><b id="cabin"></b></div>
     <div class="row">
-      <button id="off">Stop</button>
+      <button id="heat">Heat 28°</button>
       <label class="compact">Target<select id="temp"></select></label>
-      <button class="primary" id="on">Start</button>
+      <button id="cool">Cool 20°</button>
+    </div>
+    <div class="pair">
+      <button class="primary" id="on">Start</button><button id="off">Stop</button>
     </div>
     <p id="climateReport" aria-live="polite"></p>
   </article>
-  <article>
+  <article id="seats" hidden></article>
+  <article id="alerts"><h3>Recent alerts</h3><div id="events"></div><a href="/updates" id="background" hidden>Widget &amp; background alerts</a></article>
+  <p id="region"></p>
+  </div>
+  <div id="energy" hidden>
+    <p id="evSummary" hidden></p>
+    <div class="seg"><button id="drives">Drives</button><button id="ev">EV drives</button><button id="charges">Charging</button></div>
+    <div class="row" id="period"><div class="seg"><button id="day">Day</button><button id="week">Week</button></div>
+      <button id="previous" aria-label="Previous period">‹</button><b id="dates"></b><button id="next" aria-label="Next period">›</button></div>
+    <article><div class="pair"><div><small id="measure"></small><b id="kwh"></b></div><div><small>Est. cost</small><b id="cost"></b></div></div>
+      <div id="chart" hidden></div>
+      <div class="row"><small id="rate"></small><button class="link" id="editRate">Edit rate</button></div>
+      <form id="pricing" hidden>
+        <div class="pair"><label>Rate per kWh<input id="price" inputmode="decimal" placeholder="Optional"></label><label>Currency<input id="currency" autocomplete="off" maxlength="3" pattern="[A-Za-z]{3}" placeholder="COP"></label></div>
+        <label>Battery capacity (kWh)<input id="capacity" required inputmode="decimal"></label>
+        <button class="primary">Save on this device</button>
+      </form>
+    </article>
+    <article id="mileage" hidden></article>
+    <p id="historyStatus" role="status"></p><div id="visits"></div>
+    <p>Likely EV means the fuel gauge stayed steady as the battery fell. Small fuel use or a stop between reports can go undetected. Tap a drive to correct it.</p>
+    <p>Net battery estimates exclude petrol and charging losses. Recovered distances count on arrival. A gap can cover multiple drives.</p>
+  <article id="chargeControls">
     <div class="row"><h3>Charging</h3><b id="reported"></b></div>
     <p id="limitTime" hidden></p>
     <form id="limitForm">
@@ -93,7 +122,14 @@
       <button id="scheduleAction"></button>
     </form>
   </article>
-  <p id="region"></p>
+  </div>
+  <div id="diagnostics" hidden>
+    <article><small>Last car report</small><h3 id="pack"></h3><p id="packInfo"></p></article>
+    <article><h3>Bluetooth diagnostics</h3><p id="diagnosticHelp">Use the native Android or iPhone app to read the S05 battery and check fault codes with a compatible Bluetooth LE adapter.</p>
+      <a id="scan" href="/diagnostics" hidden>Open read-only scanner</a>
+      <p>Battery readings depend on the vehicle and adapter. Missing readings are unknown.</p></article>
+  </div>
+  <nav aria-label="Dashboard"><button id="tabCar">Car</button><button id="tabEnergy">Energy</button><button id="tabDiagnostics">Diagnostics</button></nav>
 </section>
 <div role="status" aria-live="polite" id="status" hidden></div>
 <dialog id="confirm"><h3 id="prompt"></h3><p id="warning"></p>

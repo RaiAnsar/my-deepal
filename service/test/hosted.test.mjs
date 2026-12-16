@@ -128,7 +128,15 @@ test('web grants stay HttpOnly and a stale tab cannot operate on a different own
   const b = await login('two',true);
   assert.equal(a.access,undefined);
   assert.match(a.cookie,/Secure; HttpOnly; SameSite=Strict/);
-  assert.equal((await call('state',{web:true,cookie:a.cookie})).data.binding,a.view);
+  const state = (await call('state',{web:true,cookie:a.cookie})).data;
+  assert.equal(state.binding,a.view);
+  assert.match(state.localScope,/^[a-f0-9]{64}$/);
+  assert.equal(state.localScope,a.data.state.localScope);
+  assert.notEqual(state.localScope,b.data.state.localScope);
+  const rotated = await login('one',true);
+  assert.notEqual(a.view,rotated.view);
+  assert.equal(rotated.data.state.localScope,state.localScope);
+  assert.equal((await call('state',{web:true,cookie:a.cookie})).status,401);
   assert.equal((await call('state',{web:true,cookie:a.cookie,from:'https://other.invalid'})).status,401);
   assert.equal((await call('logout',{web:true,cookie:b.cookie,view:a.view,body:{}})).status,401);
   const result = await call('logout',{web:true,cookie:b.cookie,view:b.view,body:{}});

@@ -56,7 +56,10 @@ async function request(route, body) {
   if (hosted && response.status === 401) {
     const active = !!token;
     if (active && route !== 'state') { location.reload(); throw new Error('Sign-in changed.'); }
+    // A view mismatch can mean another owner signed in in a different tab.
+    // Only an unbound 401 proves there is no live cookie to protect.
     signIn();
+    if (!active) dashboard.showLocal();
     if (!active && route === 'state') return null;
     throw new Error('Your sign-in changed. Please sign in again.');
   }
@@ -147,15 +150,19 @@ function render(state) {
   text('name', state.vehicle?.name || 'My car');
   text('updated', sample ? 'Preview · Sample data only' : state.updatedAt ?
     'Last report · ' + new Date(state.updatedAt * 1000).toLocaleString() : 'Waiting for the first report');
-  text('range', metric(b.rangeKm, ''));
+  const total = valid(state.fuel?.rangeKm) && valid(b.rangeKm);
+  text('rangeLabel',total?'Total range':'Electric range');
+  text('range',metric(total?b.rangeKm+state.fuel.rangeKm:b.rangeKm,''));
+  text('electric',metric(b.rangeKm,' km'));
   text('percent', metric(b.percent, '%'));
-  const gauge = document.querySelector('progress');
+  const gauge = byId('batteryBar');
   gauge.hidden = !valid(b.percent);
   gauge.value = b.percent || 0;
   text('charging', states[b.chargeState] || 'Charge state unknown');
-  text('odo', metric(state.odometerKm, ' km'));
+  text('odo', 'ODO · ' + metric(state.odometerKm, ' km'));
   text('fuel', metric(state.fuel?.rangeKm, ' km'));
   text('lock', state.locked == null ? '—' : state.locked ? 'Locked' : 'Unlocked');
+  dashboard.update(state);
   show('climate', caps?.climate === true && !!state.updatedAt);
   climateReport(state);
   byId('temp').value = Math.min(32, Math.max(18, Math.round(c.targetC || 22)));
@@ -183,11 +190,13 @@ function preview() {
   sample = true;
   if (sampleHost) show('exit', false);
   render({ session: 'ok', vehicle: { name:'Deepal S05' }, updatedAt:1, region:{environment:'release_ase',country:'PK'},
-    capabilities:{climate:true,chargeSchedule:true,chargeLimit:true}, climate:{on:true,targetC:22,insideC:24},
+    capabilities:{climate:true,flashHorn:true,seatHeat:{driver:true,passenger:true},seatVent:{driver:true,passenger:true},chargeSchedule:true,chargeLimit:true}, climate:{on:true,targetC:22,insideC:24},
     battery:{percent:71,rangeKm:119,chargeState:'charging_ac',limitPercent:90,schedule:{enabled:false,editable:true,revision:'demo'}},
-    odometerKm:4444, fuel:{rangeKm:433}, locked:true });
+    odometerKm:4444, fuel:{rangeKm:433,percent:51}, locked:true,
+    tires:{frontLeft:{bar:2.5},frontRight:{bar:2.5},rearLeft:{bar:2.4},rearRight:{bar:2.4}} });
 }
 function signIn() {
+  dashboard.reset();
   token = binding = climateRequest = challenge = undefined;
   byId('code').value = byId('email').value = '';
   byId('consent').checked = false;
@@ -201,7 +210,7 @@ byId('exit').onclick = () => {
     byId('confirm').showModal();
     byId('send').onclick = () => {
       byId('confirm').close();
-      work(async () => { await request('logout', {}); location.reload(); });
+      work(async () => { await request('logout', {}); dashboard.forget(); location.reload(); });
     };
     return;
   }
@@ -304,6 +313,7 @@ form('schedule', () => {
   ask(plan.enabled ? 'Remove this schedule?' : 'Schedule ' + display(start) + ' – ' + display(end) + ' ' + timeZone + '?',
     {type:'chargeSchedule', enabled:!plan.enabled, revision:plan.revision, start, end, timeZone});
 });
+dashboard.init();
 text('host', location.hostname);
 if (sampleHost) preview();
 else if (hosted) {
@@ -312,6 +322,17 @@ else if (hosted) {
   show('privacy', true);
   byId('consent').required = true;
   byId('sample').onclick = preview;
+  byId('clearLocal').onclick = () => {
+    if (token || sample || busy) return;
+    text('prompt','Delete earlier energy data?');
+    text('warning','This removes the saved log, EV labels and tariff from this device.');
+    text('send','Delete');
+    byId('confirm').showModal();
+    byId('send').onclick=()=>{
+      byId('confirm').close();
+      if (!token && !sample) dashboard.clearLocal();
+    };
+  };
   signIn();
   work(async () => {
     try { render(await request('state')); }

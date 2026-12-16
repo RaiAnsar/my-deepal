@@ -84,3 +84,81 @@ dialog::backdrop { background: #0009 }
   #status.error { color:#9e2a19 }
   .hero, .intro { background: radial-gradient(ellipse at 80% 36%,#dcf0f1,transparent 68%),var(--surface) }
 }
+/* Shared mobile dashboard */
+main { max-width: 560px; padding-inline: 16px }
+header { margin-bottom: 12px }
+#country { text-transform:none }
+#account .intro { padding: 19px 21px }
+#account .intro h1 { font-size: clamp(2rem,9vw,2.75rem); margin-top: 10px }
+#welcome img { height:135px }
+#verify:not([hidden]) { border-top:1px solid var(--stroke); padding-top:12px }
+#destination { margin:0 }
+#code { font-size:1.4rem; letter-spacing:.16em }
+#name { font-size:clamp(1.6rem,6vw,2rem) }
+#updated { margin:0; font-size:.8rem }
+#car article { box-shadow:0 5px 18px #00182008; gap:14px }
+.hero { padding:16px; display:grid }
+.range { display:grid; grid-template-columns: 42% 58%; align-items:center; min-height:124px }
+.range h2 { font-size:clamp(1.95rem,8vw,2.65rem); margin-top:5px; white-space:nowrap }
+.range em { font-size:1rem }
+.vehicle { position:relative; aspect-ratio:1.5; width:117%; margin-left:-9%; pointer-events:none }
+.vehicle img { position:absolute; inset:0; width:100%; height:auto; max-width:none; float:none }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px }
+.pair b { display:block; font-size:1.28rem; letter-spacing:-.04em; overflow-wrap:anywhere }
+.hero .pair, #rate { border-top:1px solid var(--stroke); padding-top:12px }
+#rate { border:0; padding:0 }
+progress { width:100%; height:6px }
+#fuelBar::-webkit-progress-value { background:var(--muted) }
+#odo,#lock { font-size:.83rem }
+#quick { margin-top:12px; gap:6px }
+#quick button,#climate .row button { flex:1; padding:9px 4px; font-size:.89rem }
+#climate .compact { font-size:0; gap:0; flex:0 0 82px }
+#climateReport { margin:0 }
+#off { background:#ea584a1f; color:#ff9d91 }
+#heat { color:#ffb776 }
+#cool { color:#81c7ff }
+#seats select { max-width:32%; padding-inline:5px }
+nav { position:fixed; z-index:2; bottom:calc(10px + env(safe-area-inset-bottom)); left:0; right:0; margin:auto;
+  width:min(420px,93vw); display:flex; border-radius:36px; padding:6px; border:1px solid var(--stroke);
+  background:var(--surface); box-shadow:0 5px 25px #0002 }
+nav button,.seg button,#period>button { border-radius:32px; background:none; font-size:.9rem; padding:7px 6px; flex:1 }
+nav button[aria-pressed=true] { background:var(--well);color:var(--accent) }
+#car:not([hidden]) ~ #status { bottom:calc(82px + env(safe-area-inset-bottom)) }
+#status { z-index:3 }
+.seg { display:flex; background:var(--well); border-radius:30px; padding:4px; margin-top:14px }
+.seg button { min-height:38px }
+.seg [aria-pressed=true] { background:var(--surface); box-shadow:0 2px 6px #00182010 }
+#period { margin:14px 0; gap:5px }
+#period .seg { margin:0 }
+#period .seg button { padding-inline:12px }
+#period>button { max-width:44px; font-size:1.55rem; color:var(--accent) }
+#dates { font-size:.92rem }
+summary { cursor:pointer; padding:13px 0; font-size:.94rem }
+summary small { margin-top:6px }
+#events { max-height:240px; overflow:auto }
+#events details+details { border-top:1px solid var(--stroke) }
+#visits details { background:var(--surface); border:1px solid var(--stroke); border-radius:18px; margin:12px 0; padding:3px 16px }
+#visits summary { list-style:none }
+#visits details[open] { padding-bottom:15px }
+#chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:7px }
+#chart small { font-size:.7rem }
+#chart progress { margin:6px 0 }
+#scan { text-align:center; color:var(--accent); font-weight:650; padding:13px; background:var(--well); border-radius:14px; text-decoration:none }
+@media (prefers-color-scheme:light) {
+  #off { color:#b12821 } #heat { color:#a34d08 } #cool { color:#1267bc }
+}
+@media (max-width:365px) {
+  main { padding-inline:10px }
+  article { padding:13px }
+  #period .seg button { padding:5px 8px }
+  #car .row { flex-wrap:wrap }
+}
+#period .seg { flex:0 0 auto; max-width:48%; overflow-wrap:normal }
+#period .seg button { white-space:nowrap; flex:auto; padding-inline:10px }
+#period #dates { text-align:right }
+#car .range { min-height:110px }
+.android main { padding-top:10px; padding-bottom:120px }
+.android nav { bottom:10px }
+.android #car:not([hidden]) ~ #status { bottom:80px }
+.android #status { bottom:10px }
+#background { color:var(--accent); padding:10px 0; display:inline-block }

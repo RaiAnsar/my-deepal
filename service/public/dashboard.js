@@ -1,0 +1,280 @@
+'use strict';
+const dashboard = (() => {
+  let tab='Car',filter='drives',week=false,offset=0,epoch=0,scope,log,scopeError;
+  const key = 'mydeepal.energy.v1';
+  const make = (tag,label) => {
+    const el = document.createElement(tag);
+    if (label!=null) el.textContent = label;
+    return el;
+  };
+  const time = t=>new Date(t*1000).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'});
+  const round = v=>v.toLocaleString(undefined,{maximumFractionDigits:2});
+  function reset() {
+    epoch++;
+    scope=undefined; log=null; scopeError=false;
+    tab='Car'; filter='drives'; week=false; offset=0;
+    show('pricing',false); show('pressure',false);
+    byId('visits').replaceChildren(); byId('events').replaceChildren();
+    byId('pricing').reset();
+  }
+  let previousView;
+  function showLocal() {
+    previousView=null;
+    try { previousView=JSON.parse(localStorage.getItem(key))?.grantView; } catch {}
+    show('clearLocal',hosted && !token && !!previousView);
+  }
+  function clearLocal() {
+    try {
+      if (!previousView || JSON.parse(localStorage.getItem(key))?.grantView!==previousView) {
+        message('Sign-in changed. Reload to continue.',true);
+        return;
+      }
+      localStorage.removeItem(key);
+      showLocal();
+      message('Local energy data deleted.');
+    }
+    catch { message('Could not delete local data. Check device storage permissions.',true); }
+  }
+  function forget() {
+    try { if (JSON.parse(localStorage.getItem(key))?.grantView===binding) localStorage.removeItem(key); }
+    catch { /* Storage may be unavailable. */ }
+    reset();
+  }
+  function save() {
+    if (!binding || !hosted || sample || scope!==binding) return;
+    try {
+      const old=JSON.parse(localStorage.getItem(key));
+      if (old?.grantView!==binding) throw Error();
+      localStorage.setItem(key,JSON.stringify({...old,log}));
+    } catch { scopeError=true; }
+    if (scopeError) text('historyStatus','Device storage unavailable. Changes may only last until you close the app.');
+  }
+  function open(state) {
+    const id=sample?'sample':binding || 'private';
+    if (scope===id) return;
+    reset(); scope=id;
+    const region=state.region.country;
+    log={rows:[],modes:{},capacity:28,price:sample?50:null,currency:region==='CO'?'COP':region==='PK'?'PKR':''};
+    if (sample || !binding || !hosted) return;
+    try {
+      const old=JSON.parse(localStorage.getItem(key));
+      // Only a server-verified owner + vehicle hash can restore after rotation.
+      // A grant view is a write guard for stale tabs, never an account identity.
+      const car=state.localScope;
+      if (typeof car!=='string' || !/^[a-f0-9]{64}$/.test(car)) throw Error();
+      if (old?.car===car || (old && old.car===undefined && old.scope===binding)) log=old.log;
+      if (old?.car!==car || old?.grantView!==binding)
+        localStorage.setItem(key,JSON.stringify({car,grantView:binding,log}));
+    } catch { scopeError=true; }
+  }
+  function changeTab(next) {
+    tab=next;
+    for (const [name,page] of [['Car','overview'],['Energy','energy'],['Diagnostics','diagnostics']]) {
+      show(page,tab===name);
+      byId('tab'+name).setAttribute('aria-pressed',String(name===tab));
+    }
+    text('name',tab==='Car'?current.vehicle?.name || 'My car':tab);
+    if (tab==='Energy') draw();
+  }
+  function init() {
+    // Discard the open view when another tab signs out or changes grant.
+    window.addEventListener('storage',event=>{
+      if (sample || !hosted || (event.key!==key && event.key!==null)) return;
+      if (!binding) {
+        previousView=null;
+        show('clearLocal',false);
+        return;
+      }
+      try { if (JSON.parse(event.newValue)?.grantView===binding) return; } catch {}
+      location.reload();
+    });
+    document.documentElement.classList.toggle("android",navigator.userAgent.includes("MyDeepalAndroid/"));
+    for (const part of ['windowsRB0','RB0','windowsRF0','RF0','trunk0','car1','hood0','windowsLB0','LB0','windowsLF0','LF0']) {
+      const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';
+      document.querySelector('.vehicle').append(img);
+    }
+    for (const name of ['Car','Energy','Diagnostics']) byId('tab'+name).onclick=()=>{
+      changeTab(name); message(); window.scrollTo(0,0);
+    };
+    for (const id of ['drives','ev','charges']) byId(id).onclick=()=>{ filter=id; draw(); };
+    for (const id of ['day','week']) byId(id).onclick=()=>{week=id==='week'; offset=0; draw();};
+    byId('previous').onclick=()=>{offset--;draw();};
+    byId('next').onclick=()=>{offset=Math.min(0,offset+1);draw();};
+    byId('editRate').onclick=()=>{
+      byId('price').value=log.price??'';
+      byId('capacity').value=log.capacity;
+      byId('currency').value=log.currency;
+      show('pricing',byId('pricing').hidden);
+    };
+    byId('pricing').onsubmit=event=>{
+      event.preventDefault();
+      const number=id=>{
+        const value=byId(id).value.trim().replace(',','.');
+        return /^\d{1,9}(\.\d{1,6})?$/.test(value)?Number(value):NaN;
+      };
+      const price=byId('price').value.trim()?number('price'):null;
+      const capacity=number('capacity'),currency=byId('currency').value.trim().toUpperCase();
+      if (!(capacity>0 && capacity<=1000) || (price!==null && (!valid(price)||!/^[A-Z]{3}$/.test(currency))))
+        return message('Check battery size, price and three-letter currency (such as COP).',true);
+      Object.assign(log,{price,capacity,currency});
+      message(); save(); show('pricing',false); draw();
+    };
+    byId('tires').onclick=()=>show('pressure',byId('pressure').hidden);
+    for (const [id,value] of [['heat',28],['cool',20]]) byId(id).onclick=()=>{
+      byId('temp').value=value;
+      text('on',(current.climate?.on?'Apply ':'Start ')+value+'°');
+      message();
+    };
+    for (const [type,label] of [['flash','Flash lights'],['horn','Sound horn'],['find','Flash lights and sound horn']])
+      byId(type).onclick=()=>ask(label+'?',{type});
+  }
+  function seats(caps) {
+    const container=byId('seats');
+    container.replaceChildren(make('h3','Seats'));
+    for (const person of ['driver','passenger']) {
+      const row=make('div'); row.className='row';
+      const label=person==='driver'?'Driver':'Passenger';
+      row.append(make('b',label));
+      for (const [type,name] of [['seatHeat','Heat'],['seatVent','Vent']]) {
+        if (!caps[type]?.[person]) continue;
+        const select=make('select');
+        select.setAttribute('aria-label',label+' '+name);
+        select.add(new Option(name,''));
+        for (let i=0;i<4;i++) select.add(new Option(i?name+' '+i:'Off',i));
+        select.onchange=()=>{
+          if (!select.value) return;
+          const level=Number(select.value);select.value='';
+          ask(label+' seat · '+name+' '+(level||'off')+'?',{type,[person]:level});
+        };
+        row.append(select);
+      }
+      if (row.children.length>1) container.append(row);
+    }
+    if (caps.steeringHeat) {
+      const row=make('div');row.className='row';row.append(make('b','Steering heat'));
+      for (const on of [true,false]) {
+        const button=make('button',on?'On':'Off');
+        button.onclick=()=>ask('Turn steering heat '+(on?'on':'off')+'?',{type:'steeringHeat',on});
+        row.append(button);
+      }
+      container.append(row);
+    }
+    show('seats',container.children.length>1);
+  }
+  function update(state) {
+    open(state);
+    const seq=++epoch;
+    const caps=state.capabilities||{},b=state.battery||{},f=state.fuel||{};
+    show('fuelTank',valid(f.percent)||valid(f.rangeKm));
+    text('fuelLevel',metric(f.percent,'%'));show('fuelBar',valid(f.percent));byId('fuelBar').value=f.percent||0;
+    for (const id of ['flash','horn','find']) show(id,!!caps.flashHorn);
+    byId('wheels').replaceChildren();
+    for (const [pos,label] of [['frontLeft','Front left'],['frontRight','Front right'],['rearLeft','Rear left'],['rearRight','Rear right']]) {
+      const tire=state.tires?.[pos],psi=valid(tire?.bar)?Math.round(tire.bar*14.5038):'—';
+      byId('wheels').append(make('span',label+' · '+psi+(tire?.alarm?' ⚠':'')));
+    }
+    seats(caps);
+    text('pack',metric(b.percent,'%')+' · '+metric(b.rangeKm,' km electric'));
+    text('packInfo',[states[b.chargeState],valid(b.currentA)?metric(b.currentA,' A'):null,
+      valid(b.minutesToFull)?metric(b.minutesToFull,' min to full'):null].filter(Boolean).join(' · '));
+    const native=navigator.userAgent.includes('MyDeepalAndroid/');
+    show('scan',native && !sample);
+    show("background",native && !sample);
+    if (native) text('diagnosticHelp',sample?'Exit preview and sign in to connect a Bluetooth LE adapter.':
+      'Park first. Check the 12 V supply, engine, fault codes and available drive battery readings with an OBD adapter.');
+    changeTab(tab);
+    text('historyStatus','Updating history…');
+    const now=Math.floor(Date.now()/1000);
+    const demo=[{t:now-1400,percent:80,power:false,charge:'unplugged',odometerKm:4431.6},
+      {t:now-1100,percent:78,power:true,charge:'unplugged',odometerKm:4434},
+      {t:now-600,percent:70,power:false,charge:'unplugged',odometerKm:4444},
+      {t:now-60,percent:71,power:false,charge:'charging_ac',odometerKm:4444}].map(r=>({...r,fuelPercent:51,driveReportedAt:r.t}));
+    Promise.resolve(sample?demo:request('history')).then(rows=>{
+      if (seq!==epoch) return;
+      log.rows=energyLog.merge(log.rows,rows,now);
+      const ids=new Set(energyLog.visits(log.rows).map(v=>v.id));
+      for (const id of Object.keys(log.modes)) if (!ids.has(id)) delete log.modes[id];
+      text('historyStatus',sample?'Sample readings · Changes stay in this preview.':'');
+      save();draw();
+    }).catch(()=>{ if(seq===epoch) text('historyStatus','History unavailable. Showing only saved readings.'); });
+    Promise.resolve(sample?[{t:now-60,title:'Charging started',body:'AC · 71%'}]:request('events')).then(events=>{
+      if (seq!==epoch) return;
+      const panel=byId('events');panel.replaceChildren();
+      if (!events.length) panel.append(make('p','No recent alerts.'));
+      for (const ev of events) {
+        const item=make('details');
+        item.append(make('summary',ev.title+' · '+time(ev.t)),make('p',ev.body));
+        panel.append(item);
+      }
+    }).catch(()=>{if(seq===epoch)text('events','Could not load alerts.');});
+  }
+  function draw() {
+    if (!log) return;
+    const start=new Date();start.setHours(0,0,0,0);
+    start.setDate(start.getDate()+(week?offset*7-(start.getDay()+6)%7:offset));
+    const boundary=n=>{const d=new Date(start);d.setDate(d.getDate()+n);return +d/1000;};
+    const from=boundary(0),to=boundary(week?7:1),label=start.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+    text('dates',offset===0?(week?'This week':'Today'):(week?'From ':'')+label);
+    byId('next').hidden=offset===0;
+    for (const id of ['day','week','ev','drives','charges'])
+      byId(id).setAttribute('aria-pressed',String(id===filter || id===(week?'week':'day')));
+    const charging=filter==='charges';
+    show('chargeControls',charging);
+    const all=energyLog.visits(log.rows,log.modes).filter(v=>charging?v.kind==='charge':v.kind==='drive' && (filter!=='ev'||v.ev));
+    const records=all.map(v=>({v,kwh:energyLog.period(v,from,to,log.capacity)})).filter(r=>r.kwh!==undefined);
+    show('evSummary',filter==='ev');
+    if (filter==='ev') {
+      const likely=records.filter(r=>r.v.mode==='auto').length;
+      text('evSummary',(records.length-likely)+' confirmed · '+likely+' likely. Totals include both.');
+    }
+    const cost=kwh=>kwh==null || log.price==null?'—':log.currency+' '+round(log.price*kwh);
+    const measured=records.filter(r=>valid(r.kwh)),sum=measured.length?measured.reduce((s,r)=>s+r.kwh,0):null;
+    text('measure',(charging?'Battery added':'Battery used')+(records.length!==measured.length?' · partial':''));
+    text('kwh',sum==null?'—':round(sum)+' kWh');text('cost',cost(sum));
+    text('rate',log.capacity+' kWh · '+(log.price==null?'Set your tariff':cost(1)+' / kWh'));
+    show('chart',week && measured.length>0);
+    if (week) {
+      const chart=byId('chart');chart.replaceChildren();
+      const daily=Array.from({length:7},(_,i)=>records.reduce((s,r)=>s+(energyLog.period(r.v,boundary(i),boundary(i+1),log.capacity)||0),0));
+      daily.forEach((value,i)=>{
+        const col=make('div'),bar=make('progress');
+        bar.max=Math.max(1,...daily);bar.value=value;
+        bar.setAttribute('aria-label',round(value)+' kWh');
+        col.append(make('small',new Date(boundary(i)*1000).toLocaleDateString(undefined,{weekday:'short'})),bar,make('small',value?round(value):'—'));chart.append(col);
+      });
+    }
+    const odo=log.rows.filter(r=>r.t>=from && r.t<to && valid(r.odometerKm) && r.odometerKm>=0);
+    show('mileage',filter==='drives' && !!odo.length);
+    if (odo.length) {
+      const a=odo[0].odometerKm,b=odo.at(-1).odometerKm;
+      byId('mileage').replaceChildren(make('h3','Odometer · '+(odo.length>1 && b>=a?round(b-a)+' km':'One reading')),
+        make('small',round(a)+' → '+round(b)+' km · since '+time(odo[0].t)));
+    }
+    const list=byId('visits');list.replaceChildren();
+    if (!records.length) list.append(make('p',filter==='ev'?'No likely or confirmed EV drives. Check Drives to mark a trip.':'No sessions recorded for this period.'));
+    for (const {v,kwh} of records) {
+      const card=make('details'),summary=make('summary'),row=make('div'); row.className='row';
+      const mode=v.mode==='ev'?'EV only':v.mode==='fuel'?'Fuel used':v.fuel;
+      row.append(make('b',(v.gap?'Recovered · ':'')+time(v.gap?v.to:v.from)),make('b',kwh==null?'Unknown':round(kwh)+' kWh'));
+      const split=!v.gap && (v.from<from || v.to>to);
+      summary.append(row,make('small',[split?'Spans periods':valid(v.distance)?round(v.distance)+' km':null,mode,v.partial?'Partial':null,cost(kwh)].filter(Boolean).join(' · ')));
+      card.append(summary,make('p',v.initial+'% → '+v.final+'% · '+time(v.from)+' – '+time(v.to)));
+      if (split && valid(v.distance)) card.append(make('p','Whole trip · '+round(v.distance)+' km. Energy and cost above cover this period only.'));
+      if (!charging) {
+        const group=make('div');group.className='seg';
+        for (const [id,title] of [['auto','Auto'],['ev','EV only'],['fuel','Fuel used']]) {
+          const button=make('button',title);
+          button.setAttribute('aria-pressed',String(id===v.mode));
+          button.onclick=()=>{log.modes[v.id]=id;save();draw();};
+          group.append(button);
+        }
+        card.append(make('p','Evidence · '+v.fuel),group);
+      }
+      list.append(card);
+    }
+    if (filter==='drives') for (const stop of energyLog.refuels(log.rows).reverse()) {
+      if (stop.t>=from && stop.t<to) list.append(make('p','Possible refuel · '+time(stop.t)+' · '+stop.before+'% → '+stop.after+'%'));
+    }
+  }
+  return {init,update,reset,forget,showLocal,clearLocal};
+})();

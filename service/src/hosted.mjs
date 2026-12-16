@@ -97,7 +97,7 @@ export async function community(request, env) {
       if (!result || result.error) return loginFailure(result?.error || 'expired');
       if (native) return json(result);
       const binding = await hash('view:' + result.access);
-      return json({state:{...result.state,binding}},200,setCookie(result.access));
+      return json({state:{...result.state,binding,localScope:result.localScope}},200,setCookie(result.access));
     }
     const bearer = request.headers.get('authorization') || '';
     const web = (request.headers.get('cookie') || '').split(/;\s*/).find(v => v.startsWith(cookie+'='));
@@ -204,12 +204,19 @@ export async function changeOwner(car,operation) {
   } finally { car.changing = false; }
 }
 
+// Same opaque account + vehicle partition used by native iOS. Never a grant.
+async function energyScope(session,vehicle) {
+  if (session?.userId == null || !vehicle?.carId) return null;
+  return hash(JSON.stringify([session.environment,session.country,String(session.userId),String(vehicle.carId)]));
+}
+
 export async function acceptOwner(car,session,digest) {
   const result = await changeOwner(car,async () => {
     const client = car.makeClient(session);
     const vehicles = await client.getVehicles();
     if (vehicles.length !== 1 || !vehicles[0].carId) return null;
     const vehicle = vehicles[0];
+    const localScope = await energyScope(session,vehicle);
     const previous = await car.store.get('vehicle');
     // A changed vehicle must never inherit another vehicle's history or preferences.
     const priorGrant = await car.store.get('grant');
@@ -221,7 +228,6 @@ export async function acceptOwner(car,session,digest) {
       devices:{},activity:null,activityToken:null,lastClimate:null,meta:{session:'ok',failures:0}});
     car.deepal = client;
     await car.poll();
-    const localScope = await hash(JSON.stringify([session.environment,session.country,String(session.userId),String(vehicle.carId)]));
     return {state:await car.getState(),localScope};
   });
   if (result?.error) throw new Error('Account busy');
@@ -244,7 +250,11 @@ export function access(car,digest,route,body) {
   return car.track((async () => {
     if (!await valid(car,digest)) return null;
     switch (route) {
-      case 'GET state': return car.getState();
+      case 'GET state': {
+        const state = await car.getState();
+        const localScope = await energyScope(await car.store.get('session'),await car.store.get('vehicle'));
+        return {...state,localScope};
+      }
       case 'GET history': return car.getHistory(400);
       case 'GET settings': return car.getSettings();
       case 'GET events': return car.getEvents(20);

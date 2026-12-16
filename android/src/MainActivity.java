@@ -13,7 +13,7 @@ import java.util.Collections;
 public final class MainActivity extends Activity {
     private WebView browser;
     private FrameLayout root;
-    private static final String HOSTED = "https://deepal.raiansar.workers.dev";
+    static final String HOSTED = "https://deepal.raiansar.workers.dev";
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         root = new FrameLayout(this);
@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
         open(HOSTED);
+        ReportJob.refreshIfEnabled(this);
     }
 
     private void open(String origin) {
@@ -38,6 +39,8 @@ public final class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " MyDeepalAndroid/3");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
         browser.setWebViewClient(new WebViewClient() {
@@ -45,19 +48,35 @@ public final class MainActivity extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request.isForMainFrame() && request.hasGesture() &&
+                        request.getUrl().toString().equals(origin + "/updates")) {
+                    ReportJob.configure(MainActivity.this);
+                    return true;
+                }
+                if (request.isForMainFrame() && request.hasGesture() &&
+                        request.getUrl().toString().equals(origin + "/diagnostics")) {
+                    startActivity(new android.content.Intent(MainActivity.this, DiagnosticsActivity.class));
+                    return true;
+                }
                 return !request.getUrl().toString().equals(origin + "/");
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!uri.toString().startsWith(origin + "/")) return blocked();
                 String path = uri.getEncodedPath();
+                // Invalidate background access as soon as a session could rotate.
+                if (path.equals("/community/v1/logout") || path.equals("/community/v1/login/verify"))
+                    runOnUiThread(() -> ReportJob.disable(MainActivity.this));
                 if (!request.isForMainFrame() &&
-                        path.matches("/community/v1/(state|command|login/request|login/verify|logout)")) return null;
+                        path.matches("/community/v1/(state|events|history|command|login/request|login/verify|logout)")) return null;
                 String file, type;
+                if (path.matches("/s05/[A-Za-z0-9]+[.]png")) {
+                    file=path.substring(1); type="image/png";
+                } else
                 switch (path) {
                     case "/": file="index.html"; type="text/html"; break;
                     case "/style.css": file="style.css"; type="text/css"; break;
-                    case "/client.js": file="client.js"; type="text/javascript"; break;
+                    case "/client.js": case "/energy.js": case "/dashboard.js": file=path.substring(1); type="text/javascript"; break;
                     case "/icon.png": case "/car.png": file=path.substring(1); type="image/png"; break;
                     case "/manifest.webmanifest": file="manifest.webmanifest"; type="application/manifest+json"; break;
                     default: return blocked();

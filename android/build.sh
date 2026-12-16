@@ -16,10 +16,11 @@ mkdir -p "$out"
 temp=$(mktemp -d "$out/work.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 mkdir -p "$temp/classes" "$temp/res/drawable-nodpi"
+cp -R res/. "$temp/res/"
 cp ../service/public/icon.png "$temp/res/drawable-nodpi/icon.png"
 "$tools/aapt2" compile --dir "$temp/res" -o "$temp/res.zip"
-"$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A ../service/public -o "$temp/app.apk" "$temp/res.zip"
-javac --release 11 -classpath "$platform" -d "$temp/classes" src/MainActivity.java
+"$tools/aapt2" link -I "$platform" --java "$temp" --manifest AndroidManifest.xml -A ../service/public -o "$temp/app.apk" "$temp/res.zip"
+javac --release 11 -classpath "$platform" -d "$temp/classes" src/*.java "$temp"/com/acefina/mydeepal/community/R.java
 "$tools/d8" --lib "$platform" --release --min-api 29 --output "$temp" "$temp"/classes/com/acefina/mydeepal/community/*.class
 (cd "$temp" && zip -q app.apk classes.dex)
 "$tools/zipalign" -f 4 "$temp/app.apk" "$temp/aligned.apk"

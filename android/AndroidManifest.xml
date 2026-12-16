@@ -1,10 +1,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.acefina.mydeepal.community" android:versionCode="2" android:versionName="1.0-beta2">
+    package="com.acefina.mydeepal.community" android:versionCode="3" android:versionName="1.0-beta3">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:label="My Deepal" android:icon="@drawable/icon"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <service android:name=".ReportJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <receiver android:name=".CarWidget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
+        </receiver>
+        <activity android:name=".DiagnosticsActivity" android:exported="false"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|uiMode|keyboardHidden"/>
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|keyboardHidden"
             android:windowSoftInputMode="adjustResize">

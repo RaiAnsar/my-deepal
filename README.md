@@ -1,6 +1,6 @@
 # My Deepal
 
-An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region, enter your email and confirm your code. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android and Safari users can try the mobile dashboard. The reference vehicle is a Deepal S05 REEV in Pakistan.
+An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region, enter your email and confirm your code. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android includes Energy, read-only Bluetooth diagnostics, a widget and optional periodic alert checks. The mobile web dashboard also tracks energy. The reference vehicle is a Deepal S05 REEV in Pakistan.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="iPhone dashboard with Start and Stop controls" width="260" />

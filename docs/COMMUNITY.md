@@ -6,8 +6,8 @@ My Deepal is an independent project. The S05 REEV in Pakistan is the reference v
 
 | Client | Access | Included |
 | --- | --- | --- |
-| Android 10 and later | Install the signed MyDeepal.apk from [Releases](https://github.com/RaiAnsar/my-deepal/releases) after checking its SHA256SUMS | Sample car, regional sign-in, range, odometer, climate and supported charging controls |
-| iPhone web app | [Open in Safari](https://deepal.raiansar.workers.dev/), then Share → Add to Home Screen → Open as Web App → Add | Same dashboard and controls as Android |
+| Android 10 and later | Install the signed MyDeepal.apk from [Releases](https://github.com/RaiAnsar/my-deepal/releases) after checking its SHA256SUMS | Regional sign-in, dashboard, Energy, charging controls, Bluetooth diagnostics, widget and optional background checks |
+| iPhone web app | [Open in Safari](https://deepal.raiansar.workers.dev/), then Share → Add to Home Screen → Open as Web App → Add | Dashboard, Energy and supported controls. No native scanner, widget or alerts. |
 | Native iPhone, iOS 26 and later | Check [Acefina](https://acefina.com/apps/my-deepal) for TestFlight availability | Energy history, Siri, widgets, optional Apple notifications, charging Live Activities and Bluetooth diagnostics |
 
 <p align="center">
@@ -21,7 +21,7 @@ These previews use sample data. Check your vehicle’s own feature list before r
 ## Pair your car
 
 1. Register and link one vehicle in the official Changan app first. A new sign-in can end the official app session. Use a separate shared vehicle account where supported.
-2. Select the account region and the country where you registered. For Pakistan choose **Asia · Singapore** and **PK**. Other gateways are **Asia · Changan Connect**, **Europe** and **Latin America**.
+2. Select the account region and the country where you registered. For Colombia choose **Colombia (CO)** and **Latin America**. For Pakistan choose **Pakistan (PK)** and **Asia · Singapore**. Use only the newest code requested in My Deepal. After a network or rate-limit error wait a minute before trying again. Never share a code or PIN. Other gateways are **Asia · Changan Connect**, **Europe** and **Latin America**.
 3. Read the connection permission, enter your Changan email and confirm the one-time code. Never post a sign-in code or car PIN. The hosted beta does not request your control PIN. Lock, window and trunk commands remain private-only.
 4. Check your vehicle name and report time. Web refresh reads the saved report. Native iOS has a separate wake action. The sample car sends no commands.
 5. Only the most recent sign-in stays active. Switching devices revokes the previous session. On the same iPhone, re-authenticating the same account and car restores its saved local logs.
@@ -30,7 +30,11 @@ These previews use sample data. Check your vehicle’s own feature list before r
 
 See [privacy and support](https://acefina.com/apps/my-deepal#privacy). Acefina runs the shared service on Cloudflare. It processes sign-in with Changan, retains the session, linked car details, reports, events, settings and notification registrations, and relays requested commands. An uncompleted code request expires in ten minutes. Each sign-in lasts up to 30 days. Sign out to remove hosted data sooner. This leaves the official Changan account in place.
 
-Android and Safari use a secure, HTTP-only session cookie. Native iOS uses the device Keychain and can receive Apple push notifications. **Settings → Sign out and delete data** also clears that car’s local energy and diagnostic history on this iPhone. A revoked or expired session hides local logs until the same owner and car sign back in. Use **Delete earlier data on this iPhone** at sign-in to clear local records from previous sessions without signing back in. No Bluetooth data or electricity tariff is sent to the service.
+Android and Safari use a secure, HTTP-only session cookie. The local energy log, EV decisions and tariff return when the same account and car sign back in on this device. Signing out, deleting earlier data on the sign-in screen or connecting another car removes the previous log. Other devices cannot recover local decisions. On Android, choose **Car → Recent alerts → Widget & background alerts** and enable updates before adding the widget. Android schedules checks of saved reports every 15 minutes or longer and may defer them. Enable notifications to receive a reminder to read new alerts. Sign-in changes turn off background access.
+
+In **Energy**, compare days and weeks, enter your battery capacity and tariff, and review recovered drives. "Likely EV" needs consistent fuel readings and a falling battery. Tap a drive to mark **EV only** or **Fuel used**. Net charge changes can miss intervening stops, fuel use or charging. No measurement means an unknown cost. The Android diagnostics screen reads available values once while open. Some adapters or vehicles provide no usable S05 pack reply. Cell extrema and the experimental health field cannot establish individual cell health.
+
+Native iOS uses the device Keychain and can receive Apple push notifications. **Settings → Sign out and delete data** also clears that car’s local energy and diagnostic history on this iPhone. A revoked or expired session hides local logs until the same owner and car sign back in. Use **Delete earlier data on this iPhone** at sign-in to clear local records from previous sessions without signing back in. No Bluetooth data or electricity tariff is sent to the service.
 
 ## Private installations
 
@@ -38,7 +42,7 @@ The hosted APK replaces the private Worker setup in beta 1. Self-hosters can con
 
 ## Charging and climate
 
-On native iOS open **Energy → Charging** or **Settings → Charging**. The limit displayed as reported comes from the car. Selecting a percentage only prepares a request. Hosted clients offer a charge limit only when the car advertises support. Private native builds keep an experimental option behind a separate disclosure and confirmation.
+Open **Energy → Charging**. Native iOS also offers **Settings → Charging**. The limit displayed as reported comes from the car. Selecting a percentage only prepares a request. Hosted clients offer a charge limit only when the car advertises support. Private native builds keep an experimental option behind a separate disclosure and confirmation.
 
 Scheduled charging requires a reported plan list and advertised support. A blank end time means until full. The phone’s current GMT offset must match the vehicle. A window can span midnight. Remove the existing plan before creating a replacement. Removing a plan can start charging immediately. Multiple active plans or duplicate active identifiers require checking the car directly.
 
