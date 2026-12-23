@@ -89,6 +89,7 @@ const dashboard = (() => {
       location.reload();
     });
     document.documentElement.classList.toggle("android",navigator.userAgent.includes("MyDeepalAndroid/"));
+    show('appUpdateLink', /MyDeepalAndroid\/([5-9]|[1-9]\d+)\b/.test(navigator.userAgent));
     for (const part of ['windowsRB0','RB0','windowsRF0','RF0','trunk0','car1','hood0','windowsLB0','LB0','windowsLF0','LF0']) {
       const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';
       document.querySelector('.vehicle').append(img);
@@ -161,6 +162,42 @@ const dashboard = (() => {
     }
     show('seats',container.children.length>1);
   }
+  function vehicleControls(state) {
+    const row=byId('protected'),setup=byId('controlSetup');
+    row.replaceChildren();
+    setup.removeAttribute('href');
+    row.hidden=setup.hidden=true;
+    if (!hosted || sample || !/MyDeepalAndroid\/([4-9]|[1-9]\d+)\b/.test(navigator.userAgent) ||
+        !/^[a-f0-9]{64}$/.test(binding) || !state.secureControls) return;
+    const link=action=>'/controls/'+action+'#'+binding;
+    function button(action,label) {
+      const anchor=make('a',label);
+      anchor.href=link(action);
+      return anchor;
+    }
+    function tile(title,reported,whenTrue,whenFalse) {
+      if (typeof reported==='boolean') {
+        row.append(button(...(reported?whenTrue:whenFalse)));
+      } else {
+        const choices=make('div');
+        choices.append(make('small',title+' · Unknown'),button(...whenTrue),button(...whenFalse));
+        row.append(choices);
+      }
+    }
+    const caps=state.secureControls;
+    if (caps.lock) tile('Doors',state.locked,['unlock','Unlock'],['lock','Lock']);
+    if (caps.windows) {
+      const w=state.openings?.windows,levels=[w?.frontLeft,w?.frontRight,w?.rearLeft,w?.rearRight];
+      const open=levels.includes(true)?true:levels.every(v=>v===false)?false:null;
+      tile('Windows',open,['closeWindows','Close windows'],['openWindows','Open windows']);
+    }
+    if (caps.trunk) tile('Trunk',state.openings?.trunk,['closeTrunk','Close trunk'],['openTrunk','Open trunk']);
+    row.hidden=!row.children.length;
+    if (caps.lock || caps.windows || caps.trunk) {
+      setup.href=link('setup');
+      setup.hidden=false;
+    }
+  }
   function update(state) {
     open(state);
     const seq=++epoch;
@@ -178,6 +215,7 @@ const dashboard = (() => {
     text('packInfo',[states[b.chargeState],valid(b.currentA)?metric(b.currentA,' A'):null,
       valid(b.minutesToFull)?metric(b.minutesToFull,' min to full'):null].filter(Boolean).join(' · '));
     const native=navigator.userAgent.includes('MyDeepalAndroid/');
+    vehicleControls(state);
     show('scan',native && !sample);
     show("background",native && !sample);
     if (native) text('diagnosticHelp',sample?'Exit preview and sign in to connect a Bluetooth LE adapter.':

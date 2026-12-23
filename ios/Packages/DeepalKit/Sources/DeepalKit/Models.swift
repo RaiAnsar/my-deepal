@@ -49,6 +49,15 @@ public struct ServiceState: Codable, Sendable, Equatable {
     public var hasPin: Bool?
     public var vehicle: Vehicle?
     public var capabilities: Capabilities?
+    public var secureControls: Capabilities?
+    public var accessReportedAt: Int?
+    public var accessReport: AccessReport?
+
+    public struct AccessReport: Codable, Sendable, Equatable {
+        public let id: String
+        public let action: String
+        public let at: Int
+    }
     public var updatedAt: Int?
     public var polledAt: Int?
     public var awake: Bool?
@@ -153,6 +162,8 @@ public struct ServiceState: Codable, Sendable, Equatable {
     public struct Openings: Codable, Sendable, Equatable {
         public var doors: Doors?
         public var windows: Windows?
+        public var windowsUncertain: Bool?
+        public var windowsConflict: Bool?
         public var trunk: Bool?
         public var hood: Bool?
 
@@ -235,9 +246,9 @@ public extension ServiceState {
         let c = capabilities
         switch feature {
         case .climate: return c?.climate ?? true
-        case .lock: return c?.lock ?? true
-        case .windows: return c?.windows ?? true
-        case .trunk: return c?.trunk ?? true
+        case .lock: return secureControls?.lock ?? c?.lock ?? true
+        case .windows: return secureControls?.windows ?? c?.windows ?? true
+        case .trunk: return secureControls?.trunk ?? c?.trunk ?? true
         case .flashHorn: return c?.flashHorn ?? true
         case .seatHeatDriver: return c?.seatHeat?.driver ?? true
         case .seatHeatPassenger: return c?.seatHeat?.passenger ?? true
@@ -270,10 +281,19 @@ public extension ServiceState {
         return s != .unplugged && s != .unknown
     }
 
-    var anyWindowOpen: Bool {
-        guard let w = openings?.windows else { return false }
-        return [w.frontLeft, w.frontRight, w.rearLeft, w.rearRight].contains(true)
+    // A cached state from before paired readings were available is unverified.
+    var windowPositionUncertain: Bool {
+        openings?.windowsUncertain ?? (secureControls?.windows == true)
     }
+
+    var windowsOpen: Bool? {
+        guard !windowPositionUncertain, let w = openings?.windows else { return nil }
+        let values = [w.frontLeft, w.frontRight, w.rearLeft, w.rearRight]
+        if values.contains(true) { return true }
+        return values.contains(nil) ? nil : false
+    }
+
+    var anyWindowOpen: Bool { windowsOpen == true }
 
     /// Human names of everything that is open, empty when all is closed or unknown.
     var openItems: [String] {
@@ -284,7 +304,8 @@ public extension ServiceState {
             if d.rearLeft == true { items.append("Rear left door") }
             if d.rearRight == true { items.append("Rear right door") }
         }
-        if let w = openings?.windows {
+        // Keep individually verified warnings when another window is uncertain.
+        if let w = openings?.windows, openings?.windowsUncertain != nil || !windowPositionUncertain {
             if w.frontLeft == true { items.append("Front left window") }
             if w.frontRight == true { items.append("Front right window") }
             if w.rearLeft == true { items.append("Rear left window") }
@@ -347,7 +368,7 @@ public extension ServiceState.Warnings {
 // MARK: - Events
 
 /// One entry of GET /v1/events.
-public struct ServiceEvent: Codable, Sendable, Equatable, Identifiable {
+public struct ServiceEvent: Codable, Sendable, Hashable, Identifiable {
     public var t: Int
     public var id: String
     public var title: String
@@ -364,4 +385,11 @@ public struct ServiceEvent: Codable, Sendable, Equatable, Identifiable {
 
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(t)) }
     public var isUrgent: Bool { urgent ?? false }
+
+    /// The service ID identifies an alert category, so multiple occurrences
+    /// of that category can appear in the same history.
+    public static func recentUnique(_ events: [ServiceEvent]) -> [ServiceEvent] {
+        var seen = Set<ServiceEvent>()
+        return events.filter { seen.insert($0).inserted }.sorted { $0.t > $1.t }
+    }
 }

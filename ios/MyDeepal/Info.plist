@@ -34,6 +34,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>My Deepal reads battery, fault code and engine data from your OBD dongle over Bluetooth.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Confirm each door, window and trunk action and authorize control PIN setup.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

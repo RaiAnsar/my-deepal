@@ -1,6 +1,7 @@
 // Separate hosted and private API routes. Only the private API uses the original app token.
 
 import { community } from './hosted.mjs';
+import { lookupSignInFailure } from './signin-support.mjs';
 import { Car } from './car.mjs';
 
 export { Car };
@@ -33,6 +34,21 @@ export default {
     }
     if (!env.APP_TOKEN) return json({ error: 'not_configured' }, 503);
     if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
+
+    if (route === 'POST /v1/support/sign-in') {
+      if (env.HOSTED_BETA !== 'on' || env.LOGIN_DIAGNOSTICS !== 'on' || request.headers.has('origin')) {
+        return json({error:'not_found'},404);
+      }
+      if (!request.headers.get('content-type')?.startsWith('application/json') ||
+          !/^\d{1,3}$/.test(request.headers.get('content-length') || '')) return json({error:'invalid_request'},400);
+      const body = await request.json().catch(() => null);
+      try {
+        const record = await lookupSignInFailure(env,body?.reference);
+        return record ? json(record) : json({error:'not_found'},404);
+      } catch {
+        return json({error:'unavailable'},503);
+      }
+    }
 
     const car = carOf(env);
     const body = request.method === 'GET' ? {} : await request.json().catch(() => ({}));

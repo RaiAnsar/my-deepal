@@ -41,12 +41,15 @@ struct VehicleHero: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .card(padding: 0, borderTint: tireAlarm ? Theme.alarm : nil)
 
-            if !state.openItems.isEmpty {
+            let conflict = state.openings?.windowsConflict == true && state.supports(.windows)
+            if !state.openItems.isEmpty || conflict {
                 let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.footnote.weight(.semibold))
-                    Text("Open: " + state.openItems.joined(separator: ", "))
+                    let known = state.openItems.isEmpty ? nil : "Open: " + state.openItems.joined(separator: ", ")
+                    let unknown = conflict ? "Window readings disagree. Check the car." : nil
+                    Text([known, unknown].compactMap { $0 }.joined(separator: "\n"))
                         .font(.footnote.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -62,6 +65,13 @@ struct VehicleHero: View {
                     shape.strokeBorder(Theme.warn.opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 0.8)
                 }
                 .accessibilityElement(children: .combine)
+            }
+            if !conflict && state.windowPositionUncertain && state.supports(.windows) {
+                Label("Window position unavailable", systemImage: "questionmark.circle")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
             }
         }
     }

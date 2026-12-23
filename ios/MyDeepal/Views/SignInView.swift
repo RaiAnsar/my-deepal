@@ -6,10 +6,15 @@ struct SignInView: View {
     @Bindable var model: CarModel
     var onboarding = false
     @State private var preview = false
-    @State private var consent = false
     @State private var hasEarlierRecords = false
     @State private var confirmRemoval = false
-    private var ready: Bool { !country.isEmpty && email.contains("@") && !working && (!ConfigStore.isCommunity || consent) }
+    private var ready: Bool { !country.isEmpty && email.contains("@") && !working }
+    private var primaryAction: String {
+        if codeSent { return "Sign in" }
+        return ConfigStore.isCommunity ? "Allow & send code" : "Send email code"
+    }
+    private static let accessNotice = "My Deepal reads car reports, delivers alerts and sends controls you request."
+    private static let storageNotice = "Acefina runs My Deepal and stores your Changan session, reports, settings and notification tokens for up to 30 days after sign-in. Sign out to delete them."
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var code = ""
@@ -32,169 +37,288 @@ struct SignInView: View {
 
     private enum Field { case email, code }
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var showCountries = false
+    private static let gateways = [
+        ("release_ase", "Asia · Singapore"), ("release_ase_connect", "Asia · Changan Connect"),
+        ("release_eu", "Europe"), ("release_znm", "Latin America")
+    ]
+    private var serverName: String { Self.gateways.first { $0.0 == gateway }?.1 ?? gateway }
+    private var codeReady: Bool {
+        (4...8).contains(digits.count) && digits.utf8.allSatisfy { (48...57).contains($0) } && !working
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.14))
-                            Image(systemName: "car.side.fill")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .frame(width: 44, height: 44)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Connect your Deepal")
-                                .font(.headline)
-                            Text("Enter the email linked to your Changan account to receive a one-time code.")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.muted)
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    intro
+                    if codeSent {
+                        verification
+                    } else {
+                        details
                     }
-                    .padding(.vertical, 4)
-                    if onboarding {
-                        Button { preview = true } label: {
-                            Label("Explore a sample car", systemImage: "play.circle")
-                        }.disabled(working)
-                    }
-                }
-                .listRowBackground(Theme.surface)
-
-                Section {
-                    Picker("Sales country", selection: $country) {
-                        if country.isEmpty { Text("Choose country").tag("") }
-                        ForEach(Self.countries, id: \.self) { code in
-                            Text(Self.countryName(code)).tag(code)
-                        }
-                    }
-                    .pickerStyle(.navigationLink)
-                    .onChange(of: country) { _, value in
-                        guard !paired && !codeSent else { return }
-                        if Self.latin.contains(value) { gateway = "release_znm" }
-                        else if ["PK","AU"].contains(value) { gateway = "release_ase" }
-                        else if gateway == "release_znm" { gateway = "release_eu" }
-                    }
-                    Picker("Gateway", selection: $gateway) {
-                        Text("Asia · Singapore").tag("release_ase")
-                        Text("Asia · Changan Connect").tag("release_ase_connect")
-                        Text("Europe").tag("release_eu")
-                        Text("Latin America").tag("release_znm")
-                    }
-                } header: {
-                    Text("Account region")
-                } footer: {
-                    Text(paired ? "This service is paired with the original account region." :
-                         "Use the country where your car account was registered. Colombia uses Latin America. Pakistan uses Asia · Singapore. New owner? Create your account and link one vehicle in the official app first.")
-                }
-                .disabled(codeSent || working || paired)
-                .listRowBackground(Theme.surface)
-
-                Section {
-                    TextField("Email", text: $email)
-                        .keyboardType(.emailAddress)
-                        .textContentType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .email)
-                        .disabled(codeSent || working)
-                        .submitLabel(.send)
-                        .onSubmit { Task { await sendCode() } }
-                    if ConfigStore.isCommunity && !codeSent {
-                        Toggle("Allow Acefina to connect to my car", isOn: $consent)
-                            .font(.subheadline).disabled(working)
-                        Text("Acefina uses your Changan session to read the car, send requested controls and deliver alerts. Session, car reports, settings and push tokens are kept for up to 30 days after sign-in. Sign out in Settings to delete them.")
-                            .font(.footnote).foregroundStyle(Theme.muted)
-                        Link("Privacy and support", destination: URL(string: "https://acefina.com/apps/my-deepal#privacy")!)
-                    }
-                    if !codeSent {
-                        Button { Task { await sendCode() } } label: {
-                            HStack {
-                                Text("Send code")
-                                Spacer()
-                                if working { ProgressView() }
-                            }
-                        }
-                        .disabled(!ready)
-                    }
-                } header: {
-                    Text("Car account")
-                } footer: {
-                    Text("Signing in here signs the maker's app out, because the account allows one sign-in at a time.")
-                }
-                .listRowBackground(Theme.surface)
-
-                if codeSent {
-                    Section {
-                        TextField("Code", text: $code)
-                            .keyboardType(.numberPad)
-                            .textContentType(.oneTimeCode)
-                            .focused($focus, equals: .code)
-                        Button { Task { await verify() } } label: {
-                            HStack {
-                                Text("Sign in")
-                                Spacer()
-                                if working { ProgressView() }
-                            }
-                        }
-                        .disabled(!(4...8).contains(digits.count) || working)
-                        Button("Send a new code") { Task { await sendCode() } }.disabled(!ready)
-                        Button("Change sign-in details") {
-                            challenge = nil
-                            code = ""
-                            errorText = nil
-                            focus = .email
-                        }.disabled(working)
-                    } header: {
-                        Text("Code from your email")
-                    }
-                    .listRowBackground(Theme.surface)
-                }
-
-                if onboarding && hasEarlierRecords && !codeSent {
-                    Section {
-                        Button("Delete earlier data on this iPhone", role: .destructive) { confirmRemoval = true }
-                            .disabled(working)
-                            .confirmationDialog("Delete records for all earlier sign-ins on this iPhone?",
-                                                isPresented: $confirmRemoval, titleVisibility: .visible) {
-                                Button("Delete local records", role: .destructive) {
-                                    do {
-                                        try EarlierSignIns.remove()
-                                        hasEarlierRecords = EarlierSignIns.hasRecords
-                                    } catch {
-                                        errorText = "Couldn’t remove all local records. Try again after unlocking this phone."
-                                    }
-                                }
-                            } message: {
-                                Text("Removes energy logs, fault codes, fuel logs and dongle pairings saved on this phone. Your hosted and Changan accounts stay active.")
-                            }
-                    } footer: {
-                        Text("You can sign in again with the same account and car to restore your local history.")
-                    }
-                }
-
-                if let errorText {
-                    Section {
+                    if let errorText {
                         Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Theme.alarm)
+                            .foregroundStyle(Theme.alarm).font(.subheadline)
                     }
-                    .listRowBackground(Theme.surface)
+                    actions
+                    if !codeSent {
+                        if onboarding {
+                            Button { preview = true } label: {
+                                Label("Explore a sample car", systemImage: "play.circle")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }.font(.subheadline.weight(.semibold)).disabled(working)
+                        }
+                        Text("New owner? Register and link one car in the official app first.")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                        if onboarding && hasEarlierRecords { earlierRecords }
+                    }
+                    if ConfigStore.isCommunity {
+                        Link(destination: URL(string: "https://testflight.apple.com/join/qzq5k8CU")!) {
+                            Label("Check for updates in TestFlight", systemImage: "arrow.up.circle")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .font(.footnote.weight(.medium))
+                    }
                 }
+                .frame(maxWidth: 500, alignment: .leading)
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
             }
-            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(Theme.ground.ignoresSafeArea())
-            .navigationTitle("Sign in")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !onboarding { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                ToolbarItem(placement: .keyboard) {
+                    Button("Done") { focus = nil }
+                }
             }
             .onAppear { if onboarding { hasEarlierRecords = EarlierSignIns.hasRecords } }
+            #if DEBUG
+            .task {
+                guard AppEnvironment.isFixtureMode, ProcessInfo.processInfo.arguments.contains("-fixtureCode") else { return }
+                email = "driver@example.com"
+                challenge = "fixture"
+                code = "012345"
+            }
+            #endif
             .fullScreenCover(isPresented: $preview) { SampleCar() }
+            .sheet(isPresented: $showCountries) {
+                CountryPicker(country: country) { item in
+                    if country != item {
+                        country = item
+                        if Self.latin.contains(item) { gateway = "release_znm" }
+                        else if Locale.Region(item).continent?.identifier == "150" { gateway = "release_eu" }
+                        else { gateway = "release_ase" }
+                    }
+                }
+            }
             .onChange(of: model.state?.region, initial: true) { _, _ in syncRegion() }
             .onChange(of: paired) { _, _ in syncRegion() }
+            .onChange(of: errorText) { _, message in
+                if let message { AccessibilityNotification.Announcement(message).post() }
+            }
         }
+    }
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("My Deepal", systemImage: "bolt.fill")
+                        .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+                    Text(codeSent ? "Check your email" : "Sign in")
+                        .font(.largeTitle.bold()).foregroundStyle(Color.primary).accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+                if !codeSent && size < .xxLarge {
+                    VehicleArtwork(openings: nil).frame(width: 142)
+                }
+            }
+            if codeSent {
+                Text("Enter the latest code sent to **\(email.trimmingCharacters(in: .whitespaces))**.")
+            } else {
+                Text("Use the email and country registered with Changan.")
+            }
+        }.font(.subheadline).foregroundStyle(Theme.muted)
+    }
+
+    @ViewBuilder private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Email address").font(.subheadline.weight(.semibold))
+            TextField("name@example.com", text: $email)
+                .accessibilityLabel("Email address")
+                .keyboardType(.emailAddress).textContentType(.emailAddress)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($focus, equals: .email).disabled(working)
+                .submitLabel(.done).onSubmit { focus = nil }
+                .entryField(focused: focus == .email)
+        }
+        VStack(spacing: 0) {
+            if paired {
+                selection("Country", Self.countryName(country), symbol: "globe")
+                Divider()
+                selection("Server", serverName, symbol: "network")
+            } else {
+                Button { focus = nil; showCountries = true } label: {
+                    selection("Country", country.isEmpty ? "Choose country" : Self.countryName(country),
+                              symbol: "globe", action: "chevron.right")
+                }.buttonStyle(.plain)
+                if !country.isEmpty {
+                    Divider()
+                    Menu {
+                        Picker("Server", selection: $gateway) {
+                            ForEach(Self.gateways, id: \.0) { entry in Text(entry.1).tag(entry.0) }
+                        }
+                    } label: {
+                        selection("Server", serverName, symbol: "network", action: "chevron.up.chevron.down")
+                    }
+                    .menuStyle(.button).buttonStyle(.plain)
+                }
+            }
+        }
+        .disabled(working)
+        if ConfigStore.isCommunity {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Allow My Deepal to connect to your car?", systemImage: "hand.raised")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(Self.accessNotice)
+                    .font(.footnote).foregroundStyle(Theme.muted)
+                Text(Self.storageNotice)
+                    .font(.footnote).foregroundStyle(Theme.muted)
+                Link("Privacy and support", destination: URL(string: "https://acefina.com/apps/my-deepal#privacy")!)
+                    .font(.footnote.weight(.semibold)).frame(minHeight: 44).padding(.vertical, -8)
+            }
+        }
+    }
+
+    private func selection(_ title: String, _ value: String, symbol: String, action: String? = nil) -> some View {
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(spacing: 10) {
+            Image(systemName: symbol).frame(width: 22).foregroundStyle(Theme.muted).accessibilityHidden(true)
+            layout {
+                Text(title).foregroundStyle(Color.primary).frame(maxWidth: .infinity, alignment: .leading)
+                Text(value).fontWeight(.medium).foregroundStyle(action == nil ? Theme.muted : Color.accentColor)
+            }
+            if let action { Image(systemName: action).font(.caption.bold()).foregroundStyle(Color.accentColor) }
+        }
+        .font(.subheadline).padding(.vertical, 6).frame(minHeight: 50)
+        .contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+
+    private struct CountryPicker: View {
+        let country: String
+        let select: (String) -> Void
+        @Environment(\.dismiss) private var dismiss
+        @State private var search = ""
+
+        private var results: [String] {
+            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            return SignInView.countries.filter {
+                query.isEmpty || SignInView.countryName($0).localizedCaseInsensitiveContains(query)
+                    || Locale(identifier: "en").localizedString(forRegionCode: $0)?.localizedCaseInsensitiveContains(query) == true
+                    || $0.caseInsensitiveCompare(query) == .orderedSame
+            }
+        }
+
+        var body: some View {
+            NavigationStack {
+                List(results, id: \.self) { item in
+                    Button {
+                        select(item)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(SignInView.countryName(item)).foregroundStyle(Color.primary)
+                            Spacer()
+                            if country == item { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                .navigationTitle("Account country").navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search countries")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            }.appAppearance()
+        }
+    }
+
+    private var verification: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Email code").font(.subheadline.weight(.semibold))
+            TextField("4–8 digits", text: $code)
+                .accessibilityLabel("Email code")
+                .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                .focused($focus, equals: .code).disabled(working)
+                .font(.title2.monospacedDigit().weight(.medium))
+                .entryField(focused: focus == .code)
+                .onAppear { focus = .code }
+            Text(Self.countryName(country) + " · " + serverName).font(.footnote).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private var actions: some View {
+        let enabled = codeSent ? codeReady : ready
+        return VStack(spacing: 8) {
+            Button {
+                focus = nil
+                Task { if codeSent { await verify() } else { await sendCode() } }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(primaryAction)
+                    if working { ProgressView().tint(scheme == .dark ? .black : .white) }
+                    else { Image(systemName: "arrow.right") }
+                }
+                .font(.headline)
+                .foregroundStyle(enabled || working ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(Color.accentColor.opacity(enabled || working ? 1 : 0.20), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(SignInButtonStyle())
+            .disabled(!enabled)
+            .accessibilityHint(!codeSent && ConfigStore.isCommunity
+                ? Self.accessNotice + " " + Self.storageNotice
+                : "")
+            Text("Signing in here signs you out of the official app.")
+                .font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+            if codeSent {
+                Button("Send a new code") { Task { await sendCode() } }
+                    .disabled(!ready).frame(minHeight: 44)
+                Button("Change sign-in details") {
+                    challenge = nil
+                    code = ""
+                    errorText = nil
+                    focus = .email
+                }.disabled(working).frame(minHeight: 44)
+            }
+        }
+    }
+
+    private var earlierRecords: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Sign in with the same account and car to restore your saved history.")
+                .foregroundStyle(Theme.muted)
+            Button("Delete earlier data on this iPhone", role: .destructive) { confirmRemoval = true }
+                .frame(minHeight: 44).disabled(working)
+                .confirmationDialog("Delete records for all earlier sign-ins on this iPhone?",
+                                    isPresented: $confirmRemoval, titleVisibility: .visible) {
+                    Button("Delete local records", role: .destructive) {
+                        do {
+                            try EarlierSignIns.remove()
+                            hasEarlierRecords = EarlierSignIns.hasRecords
+                        } catch {
+                            errorText = "Couldn’t remove all local records. Try again after unlocking this phone."
+                        }
+                    }
+                } message: {
+                    Text("Removes energy logs, fault codes, fuel logs and dongle pairings saved on this phone. Your hosted and Changan accounts stay active.")
+                }
+        }.font(.footnote)
     }
 
     private func syncRegion() {
@@ -205,7 +329,7 @@ struct SignInView: View {
     }
 
     private func sendCode() async {
-        guard ready else { return }
+        guard ready, !AppEnvironment.isFixtureMode else { return }
         if !paired && Self.latin.contains(country) && gateway != "release_znm" {
             errorText = "Choose Latin America for this registered country."
             return
@@ -228,7 +352,7 @@ struct SignInView: View {
     }
 
     private func verify() async {
-        guard !working, let challenge else { return }
+        guard codeReady, !AppEnvironment.isFixtureMode, let challenge else { return }
         working = true
         errorText = nil
         defer { working = false }
@@ -238,6 +362,22 @@ struct SignInView: View {
         } catch {
             errorText = CarModel.words(error)
         }
+    }
+}
+
+private struct SignInButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+private extension View {
+    func entryField(focused: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+        return textFieldStyle(.plain)
+            .padding(.horizontal, 15).frame(minHeight: 52)
+            .background(Theme.surface, in: shape)
+            .overlay(shape.strokeBorder(focused ? Color.accentColor : Theme.muted.opacity(0.42), lineWidth: focused ? 2 : 1))
     }
 }
 

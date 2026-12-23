@@ -29,6 +29,11 @@ actor FixtureAPI: ServiceAPI {
         case "empty": state = ServiceState(); state.session = .ok; state.vehicle = ServiceState.Vehicle()
         case "stale": state.updatedAt = now - 3 * 3600
         case "full": state.capabilities = nil
+        case "windowConflict", "windowUnknown":
+            state.capabilities = nil
+            state.openings?.windowsUncertain = true
+            state.openings?.windowsConflict = variant == "windowConflict"
+            state.openings?.windows = nil
         case "parked":
             state.battery?.charging = false
             state.battery?.chargeState = .unplugged
@@ -130,6 +135,12 @@ actor FixtureAPI: ServiceAPI {
         if let sampleHistory { return sampleHistory }
         let calendar = Calendar.current
         let now = Date()
+        if variant == "firstCharge" {
+            let row = EnergyReading(t: Int(now.timeIntervalSince1970) - 60, percent: 68, power: false,
+                                    charge: .chargingAC, odometerKm: 1055.9)
+            sampleHistory = [row]
+            return [row]
+        }
         if variant == "fuel" {
             let end = Int(now.timeIntervalSince1970)
             func reading(_ minutes: Int, _ km: Double, _ level: Double, _ fuel: Int,

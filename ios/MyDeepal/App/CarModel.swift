@@ -1,6 +1,7 @@
 import DeepalKit
 import Foundation
 import Observation
+import LocalAuthentication
 import SwiftUI
 import WidgetKit
 import ActivityKit
@@ -39,6 +40,9 @@ final class CarModel {
     var toast: Toast?
     var targetC = 24
     var pinPrompt = false
+    var controlAction: ProtectedAction?
+    var usesSecureControls: Bool { ConfigStore.isCommunity && !isSample && !AppEnvironment.isFixtureMode }
+
     var focusAlerts = false
 
     @ObservationIgnored private var api: (any ServiceAPI)?
@@ -229,6 +233,10 @@ final class CarModel {
             showToast(text, isError: true)
             return (text, false)
         }
+        if usesSecureControls, let action = command.protectedAction {
+            if controlAction == nil { controlAction = action }
+            return nil
+        }
         let key = key ?? command.type
         guard !busy.contains(key) else { return nil }
         busy.insert(key)
@@ -239,6 +247,10 @@ final class CarModel {
         }
         let config = store.config
         do {
+            if let action = command.protectedAction, !isSample, !AppEnvironment.isFixtureMode {
+                try await ControlKey.authenticate(action, context: LAContext())
+                guard config == store.config else { return nil }
+            }
             let response = try await api.command(command, waitSeconds: wait)
             guard config == store.config else { return nil }
             if command.type == "climate" { climateRequest?.id = response.climateRequestId }
@@ -381,6 +393,8 @@ final class CarModel {
 
     func savePIN(_ pin: String) async throws {
         guard let api else { throw APIError.notConfigured }
+        guard !ConfigStore.isCommunity else { throw APIError.notConfigured }
+        if !AppEnvironment.isFixtureMode { try await ControlKey.authenticate(.setup, context: LAContext()) }
         try await api.setPIN(pin)
         state?.hasPin = true
         showToast("PIN saved.")
@@ -418,6 +432,8 @@ final class CarModel {
         didFirstSuccess = false
         loadError = nil
         focusAlerts = false
+        controlAction = nil
+        ControlKey.forget()
         store.clearAccess()
         api = nil
         // Expiry and grant rotation sign out the UI but preserve local history.

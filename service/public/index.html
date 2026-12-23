@@ -18,6 +18,7 @@
 <body>
 <main>
 <header><img src="/icon.png" width="36" height="36" alt=""><strong>My Deepal</strong><button id="exit" class="link" hidden>Disconnect</button></header>
+<p id="appUpdateLink" hidden><a href="/app-updates">Check for app updates</a></p>
 <section id="pair" hidden>
   <div class="intro"><img src="/car.png" width="102" alt=""><small>Owner access</small><h1>Connect<br>your car</h1><p id="host"></p></div>
   <form id="tokenForm">
@@ -66,6 +67,7 @@
     </div>
     <div class="row"><small id="charging"></small><b id="odo"></b></div>
   </article>
+  <div id="protected" class="row" hidden></div>
   <div id="quick" class="row"><button id="tires">Tires</button><button id="flash">Flash</button><button id="horn">Horn</button><button id="find">Find car</button></div>
   <article id="pressure" hidden><div class="row"><h3>Tire pressure</h3><small>PSI · last report</small></div><div class="pair" id="wheels"></div></article>
   <article id="climate">
@@ -79,9 +81,26 @@
       <button class="primary" id="on">Start</button><button id="off">Stop</button>
     </div>
     <p id="climateReport" aria-live="polite"></p>
+    <div id="timer" hidden>
+      <div class="row">
+        <div aria-live="polite"><b id="timerTitle">Climate timer</b><small id="timerSummary"></small></div>
+        <button class="link" id="timerAction" aria-controls="timerEditor">Set timer</button>
+      </div>
+      <form id="timerEditor" hidden>
+        <label>Start in the next 24 hours<input type="datetime-local" id="timerStart" required></label>
+        <div class="row" id="timerShortcuts"><button type="button" value="10">In 10 min</button>
+          <button type="button" value="20">In 20 min</button><button type="button" value="30">In 30 min</button></div>
+        <div class="pair">
+          <label>Timer target<select id="timerTemp"></select></label>
+          <label>Run for<select id="timerLength"></select></label>
+        </div>
+        <small>One start in your phone’s time zone, even with the app closed. Stop or a new sign-in clears the timer. A sleeping car’s last report can be up to 24 hours old. Missing or unsuitable readings can skip a start.</small>
+        <button type="submit" class="primary">Review timer</button>
+      </form>
+    </div>
   </article>
   <article id="seats" hidden></article>
-  <article id="alerts"><h3>Recent alerts</h3><div id="events"></div><a href="/updates" id="background" hidden>Widget &amp; background alerts</a></article>
+  <article id="alerts"><h3>Recent alerts</h3><div id="events"></div><a id="controlSetup" hidden>Set up vehicle controls</a><a href="/updates" id="background" hidden>Widget &amp; background alerts</a></article>
   <p id="region"></p>
   </div>
   <div id="energy" hidden>

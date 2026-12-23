@@ -42,7 +42,8 @@ struct MainView: View {
                     let args = ProcessInfo.processInfo.arguments
                     if let s = args.firstIndex(of: "-fixtureSheet"), s + 1 < args.count {
                         try? await Task.sleep(for: .seconds(1))
-                        if args[s + 1] == "charging" { showCharging = true } else if args[s + 1] == "settings" { showSettings = true } else { showSignIn = true }
+                        if AppEnvironment.isFixtureMode, args[s + 1] == "control" { model.controlAction = .unlock }
+                        else if args[s + 1] == "charging" { showCharging = true } else if args[s + 1] == "settings" { showSettings = true } else { showSignIn = true }
                     }
                     guard let i = args.firstIndex(of: "-fixtureScroll"), i + 1 < args.count else { return }
                     try? await Task.sleep(for: .seconds(1.5))
@@ -89,6 +90,7 @@ struct MainView: View {
             guard let new else { return nil }
             return new.isError ? .error : .success
         }
+        .sheet(item: $model.controlAction) { action in ControlSheet(model: model, action: action).appAppearance() }
         .sheet(isPresented: $showSettings) { SettingsView(model: model).appAppearance() }
         .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         .confirmationDialog(
@@ -113,6 +115,12 @@ struct MainView: View {
         .appAppearance()
     }
 
+    private func confirm(_ choice: Confirmation) {
+        if model.usesSecureControls, let action = choice.command.protectedAction {
+            if model.controlAction == nil { model.controlAction = action }
+        } else { confirmation = choice }
+    }
+
     // MARK: Content by state
 
     @ViewBuilder private var content: some View {
@@ -127,9 +135,9 @@ struct MainView: View {
             }
             if state.hasReading {
                 StatusLine(state: state, openEnergy: openEnergy)
-                VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: { confirmation = $0 }).id("tires")
+                VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: confirm).id("tires")
                 WarningsCard(state: state)
-                ActionsRow(model: model, state: state, confirm: { confirmation = $0 }).id("actions")
+                ActionsRow(model: model, state: state, confirm: confirm).id("actions")
                 if state.supports(.climate) || state.climateTimer?.status == "scheduled" {
                     ClimateCard(model: model, state: state).id("climate")
                 }

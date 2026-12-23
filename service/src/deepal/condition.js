@@ -8,6 +8,9 @@
 
 const CHARGE_TIME_SENTINEL = 8191;
 const MAX_CHARGE_CURRENT_A = 600;
+// Internal metadata for a multi-packet response. Never trust a wire key
+// for the timestamp of a different group of properties.
+const ACCESS_TIME = Symbol('accessTime');
 
 // S05 ChrgSts: 0 not charging, 1 AC connected, 2 DC connected, 3 AC charging, 4 DC charging, 5 stopped, 8 scheduled.
 const CHARGE_STATES = [0, 1, 2, 3, 4, 5, 8];
@@ -151,6 +154,7 @@ function normalizeS05Params(params) {
     // Preserve the existing display timestamp but do not rely on a local
     // fallback when comparing fuel levels between vehicle reports.
     timeEstimated: reported == null,
+    [ACCESS_TIME]: Object.hasOwn(params, ACCESS_TIME) ? toMillis(params[ACCESS_TIME], null) : reported,
     // A fractional flag must never be truncated to a parked / closed state.
     invalidTimerGauges: ![params.powerStatusFeedBack, params.airStatus, params.driverDoorLock,
       params.driverDoor, params.passengerDoor, params.leftRearDoor, params.rightRearDoor,
@@ -200,18 +204,16 @@ function normalizeS05Params(params) {
         asInt(params.leftRearDoor),
         asInt(params.rightRearDoor),
       ],
-      trunk: asInt(params.trunk),
+      trunk: params.trunk,
       hood: asInt(first(params, 'hood', 'hoodStatus')),
-      driverLock: asInt(params.driverDoorLock),
-      passengerLock: asInt(params.passengerDoorLock),
+      driverLock: params.driverDoorLock,
+      passengerLock: params.passengerDoorLock,
     },
     window: {
-      windows: [
-        asInt(params.diverWindow),
-        asInt(params.passengerWindow),
-        asInt(params.leftRearWindow),
-        asInt(params.rightRearWindow),
-      ],
+      // Keep the two gauges together, including absent or invalid values.
+      windows: [params.diverWindow, params.passengerWindow, params.leftRearWindow, params.rightRearWindow],
+      openDegree: [params.leftAnteriorWindowDegree, params.rightAnteriorWindowDegree,
+        params.leftRearWindowDegree, params.rightRearWindowDegree],
     },
     lamp: {
       highBeam: asInt(params.highBeam),
@@ -258,10 +260,44 @@ function isOpen(value) {
   return value !== null && value !== undefined && value !== 0;
 }
 
+// Unknown access telemetry must not offer "open" as the only possible action.
+function accessOpen(value) {
+  if (typeof value === 'boolean') return value;
+  if (!wholeGauge(value)) return null;
+  return Number(value) === 0 ? false : Number(value) === 1 ? true : null;
+}
+
+function windowPositions(window) {
+  const flags = Array.isArray(window.windows) ? window.windows : [];
+  const degrees = window.openDegree;
+  const paired = Object.hasOwn(window, 'openDegree');
+  let conflict = false;
+  const position = i => {
+    const open = accessOpen(flags[i]);
+    // Older REST vehicles may only supply switches. Never use one switch
+    // alone when a paired report is incomplete or contradictory.
+    if (!paired) return open;
+    if (flags.length !== 4 || !Array.isArray(degrees) || degrees.length !== 4) return null;
+    const degree = degrees[i];
+    // No percentage assumption. Only compare closed vs some opening.
+    if (!wholeGauge(degree) || Number(degree) < 0 || Number(degree) > 100) return null;
+    if (open === null) return null;
+    if (open === (Number(degree) > 0)) return open;
+    conflict = true;
+    return null;
+  };
+  const windowsOpen = {frontLeft:position(0), frontRight:position(1), rearLeft:position(2), rearRight:position(3)};
+  // S05 normalization always supplies the degree array, even if empty.
+  // Only a legacy switch-only REST report can omit it altogether.
+  const windowsChecked = flags.length === 4 && Object.values(windowsOpen).every(v => v !== null);
+  return {windowsOpen, windowsChecked, windowsConflict:conflict};
+}
+
 function lastUpdatedSeconds(raw, status) {
   const value = raw.lastUpdatedAt != null ? raw.lastUpdatedAt : status.lastUpdatedAt;
   if (value == null) return null;
-  const millis = toMillis(value);
+  const millis = toMillis(value, null);
+  if (!Number.isSafeInteger(millis) || millis <= 0) return null;
   // Accept both seconds and milliseconds.
   return millis > 1e12 ? Math.trunc(millis / 1000) : millis;
 }
@@ -280,7 +316,6 @@ function parseCondition(raw) {
   const tire = raw.tire || {};
   const seat = raw.seat || {};
   const doors = Array.isArray(door.doors) ? door.doors : [];
-  const windows = Array.isArray(window.windows) ? window.windows : [];
 
   const chargingStatus = chargeState(charge.chargeStatus);
   let chargerConnected;
@@ -292,9 +327,8 @@ function parseCondition(raw) {
     chargerConnected = gunCodeConnected(charge.chargeConStatus);
   }
 
-  let locked = null;
-  if (door.driverLock !== null && door.driverLock !== undefined) locked = asInt(door.driverLock) === 0;
-  else if (door.passengerLock !== null && door.passengerLock !== undefined) locked = asInt(door.passengerLock) === 0;
+  const locks = [door.driverLock, door.passengerLock].filter(v => v != null).map(accessOpen);
+  const locked = locks.length && locks.every(v => v !== null && v === locks[0]) ? !locks[0] : null;
 
   let humidity = asFloat(hvac.insideHumidity);
   humidity = humidity === null || humidity < 0 || humidity > 1000 ? null : humidity / 10;
@@ -314,6 +348,8 @@ function parseCondition(raw) {
 
   return {
     lastUpdated: lastUpdatedSeconds(raw, status),
+    accessTime: Object.hasOwn(raw, ACCESS_TIME)
+      ? lastUpdatedSeconds({lastUpdatedAt:raw[ACCESS_TIME]}, {}) : lastUpdatedSeconds(raw, status),
     socPercent: asInt(status.soc),
     rangeKm: asInt(status.drvMileage),
     odometerKm: asFloat(status.totalMileage),
@@ -336,14 +372,9 @@ function parseCondition(raw) {
       rearLeft: isOpen(doors[2]),
       rearRight: isOpen(doors[3]),
     },
-    trunkOpen: isOpen(door.trunk),
+    trunkOpen: accessOpen(door.trunk),
     hoodOpen: isOpen(door.hood),
-    windowsOpen: {
-      frontLeft: isOpen(windows[0]),
-      frontRight: isOpen(windows[1]),
-      rearLeft: isOpen(windows[2]),
-      rearRight: isOpen(windows[3]),
-    },
+    ...windowPositions(window),
     fuelPercent: asInt(fuel.leftPercent),
     // Levels 0-3; null = unknown (not reported, or the module is asleep).
     seatHeat: {
@@ -368,6 +399,7 @@ function parseCondition(raw) {
 }
 
 module.exports = {
+  ACCESS_TIME,
   CHARGE_TIME_SENTINEL,
   normalizeS05Params,
   parseCondition,

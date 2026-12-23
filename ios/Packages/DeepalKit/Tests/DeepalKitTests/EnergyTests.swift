@@ -251,6 +251,68 @@ extension EnergyTests {
                       driveReportedAt: base + time - lag, fuelPercent: fuel, engineRunning: engine)
     }
 
+    @Test func mixedDriveAccountsForRefillAndEngineReplenishment() throws {
+        let energy = log([report(0, 100, 19, 15, on: true),
+                          report(120, 104, 18, 14, on: true),
+                          report(240, 104, 18, 67, on: true),
+                          report(360, 104.1, 18, 70, on: true),
+                          report(480, 150, 35, 50, on: true, engine: true),
+                          report(600, 180, 20, 40, on: true),
+                          report(720, 210, 34, 25, on: true, engine: true),
+                          report(840, 539.7, 18, 6)])
+        let visit = try #require(energy.visits.first)
+        let day = DateInterval(start: date(0), end: date(86_400))
+        let refill = try #require(energy.possibleRefuels(in: day).first)
+        #expect(refill.before == 14 && refill.after == 70)
+        #expect(visit.fuelPoints == 65)
+        #expect(visit.fuelPoints(in: day) == 65)
+        #expect(visit.batteryDraw(in: day) == 32)
+        #expect(visit.batteryGain(in: day) == 31)
+        #expect(visit.points == 1)
+        let rate = try #require(ElectricityRate(capacity: 28, price: 50, currency: "PKR", tankCapacity: 44.9, fuelPrice: 301))
+        #expect(abs((rate.litres(points: 65) ?? 0) - 29.185) < 0.00001)
+        #expect(rate.petrolCost(points: 65) == Decimal(string: "8784.685"))
+        #expect(rate.cost(points: 1) == 14)
+    }
+
+    @Test func fuelAndBatteryChangesSplitAcrossDaysAndMissingFuelRemainsUnknown() throws {
+        let energy = log([report(-240, 100, 70, 80, on: true),
+                          report(240, 110, 64, 76, on: true),
+                          report(360, 120, 66, 74)])
+        let visit = try #require(energy.visits.first)
+        let previous = DateInterval(start: date(-86400), end: date(0))
+        let today = DateInterval(start: date(0), end: date(86400))
+        #expect(visit.fuelPoints(in: previous) == 2)
+        #expect(visit.fuelPoints(in: today) == 4)
+        #expect(visit.batteryDraw(in: previous) == 3)
+        #expect(visit.batteryDraw(in: today) == 3)
+        #expect(visit.batteryGain(in: today) == 2)
+        #expect(log([report(0, 100, 60, on: true), report(120, 102, 59, nil)]).visits.first?.fuelPoints == nil)
+        #expect(log([report(0, 100, 60, 40), report(2000, 104, 59, 80)]).visits.first?.fuelPoints == nil)
+        #expect(log([report(0, 100, 60, 40), report(2000, 104, 59, 37)]).visits.first?.fuelPoints == 3)
+        #expect(log([report(0, 100, 60, 40, on: true), report(120, 104, 59, 40, engine: true)]).visits.first?.fuelPoints == nil)
+        let oldRate = try JSONDecoder().decode(ElectricityRate.self, from: Data(#"{"capacity":28,"price":50,"currency":"PKR"}"#.utf8))
+        #expect(oldRate.capacity == 28 && oldRate.price == 50)
+        #expect(oldRate.tankCapacity == nil && oldRate.fuelPrice == nil)
+        #expect(oldRate.petrolCost(points: 65) == nil)
+    }
+
+    @Test func netBatteryEstimatesAddUpAcrossVisitsAndDayBoundaries() {
+        let energy = log([report(-240, 100, 70, 80, on: true),
+                          report(240, 110, 60, 78),
+                          report(360, 110, 60, 78, on: true, engine: true),
+                          report(480, 115, 65, 73)])
+        let drives = energy.visits
+        let previous = DateInterval(start: date(-86400), end: date(0))
+        let today = DateInterval(start: date(0), end: date(86400))
+        let both = DateInterval(start: previous.start, end: today.end)
+        #expect(drives.count == 2)
+        #expect(drives.reduce(0) { $0 + $1.points(in: previous) } == 5)
+        #expect(drives.reduce(0) { $0 + $1.points(in: today) } == 5)
+        #expect(drives.reduce(0) { $0 + $1.points(in: both) } == 10)
+        #expect(drives.reduce(0) { $0 + $1.batteryGain(in: both) } == 5)
+    }
+
     @Test func fuelEvidenceIsAnEstimateAndOwnersCanOverrideEitherWay() throws {
         var energy = log([report(0, 100, 80), report(120, 101, 79, on: true), report(360, 105, 76)])
         let drive = try #require(energy.visits.first)

@@ -7,6 +7,8 @@ struct ElectricitySettings: View {
     @State private var capacity: String
     @State private var price: String
     @State private var currency: String
+    @State private var tank: String
+    @State private var petrol: String
 
     init(energy: EnergyModel) {
         self.energy = energy
@@ -15,13 +17,19 @@ struct ElectricitySettings: View {
         _capacity = State(initialValue: rate.map { $0.capacity.formatted(.number.grouping(.never).precision(.fractionLength(0...12))) } ?? "")
         _price = State(initialValue: rate?.price?.formatted(style) ?? "")
         _currency = State(initialValue: rate?.currency ?? Locale.current.currency?.identifier ?? "PKR")
+        _tank = State(initialValue: rate?.tankCapacity?.formatted(.number.grouping(.never).precision(.fractionLength(0...12))) ?? "")
+        _petrol = State(initialValue: rate?.fuelPrice?.formatted(style) ?? "")
     }
 
     private var rate: ElectricityRate? {
         guard let kWh = ElectricityRate.parse(capacity) else { return nil }
         let amount = ElectricityRate.parse(price)
-        guard price.isEmpty || amount != nil else { return nil }
-        return ElectricityRate(capacity: NSDecimalNumber(decimal: kWh).doubleValue, price: amount, currency: currency)
+        let litres = ElectricityRate.parse(tank)
+        let fuelAmount = ElectricityRate.parse(petrol)
+        guard price.isEmpty || amount != nil, tank.isEmpty || litres != nil,
+              petrol.isEmpty || fuelAmount != nil else { return nil }
+        return ElectricityRate(capacity: NSDecimalNumber(decimal: kWh).doubleValue, price: amount, currency: currency,
+                               tankCapacity: litres.map { NSDecimalNumber(decimal: $0).doubleValue }, fuelPrice: fuelAmount)
     }
 
     var body: some View {
@@ -46,18 +54,26 @@ struct ElectricitySettings: View {
                 } footer: {
                     Text("Leave the price blank to track energy alone. Enter 0 for free electricity. Changing the rate recalculates all estimates in the selected currency.")
                 }
+                Section {
+                    field("Fuel tank capacity", "L", $tank)
+                    field("Price per litre", currency, $petrol)
+                } header: {
+                    Text("Petrol")
+                } footer: {
+                    Text("Enter the tank capacity for your car and the price you paid per litre. Fuel estimates use changes in the fuel gauge, including possible refills.")
+                }
                 if let rate {
                     if let amount = rate.cost(points: 100) {
                         LabeledContent("Full battery", value: amount.formatted(.currency(code: currency)))
                             .monospacedDigit()
                     }
-                } else if !capacity.isEmpty || !price.isEmpty {
-                    Text("Enter a capacity above zero and a price of zero or more. Use numbers without thousands separators.")
+                } else if !capacity.isEmpty || !price.isEmpty || !tank.isEmpty || !petrol.isEmpty {
+                    Text("Enter capacities above zero and prices of zero or more. Use numbers without thousands separators.")
                         .foregroundStyle(Theme.warn)
                 }
                 if let message = energy.storageError { Text(message).foregroundStyle(Theme.warn) }
             }
-            .navigationTitle("Electricity cost")
+            .navigationTitle("Energy costs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

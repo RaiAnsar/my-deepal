@@ -42,14 +42,21 @@ public struct ElectricityRate: Codable, Equatable, Sendable {
     public let capacity: Double
     public let price: Decimal?
     public let currency: String
+    public let tankCapacity: Double?
+    public let fuelPrice: Decimal?
 
-    public init?(capacity: Double, price: Decimal?, currency: String) {
+    public init?(capacity: Double, price: Decimal?, currency: String,
+                 tankCapacity: Double? = nil, fuelPrice: Decimal? = nil) {
         guard capacity.isFinite, capacity > 0, capacity <= 1000,
               price.map({ !$0.isNaN && $0 >= 0 && $0 <= 1_000_000_000 }) ?? true,
+              tankCapacity.map({ $0.isFinite && $0 > 0 && $0 <= 1000 }) ?? true,
+              fuelPrice.map({ !$0.isNaN && $0 >= 0 && $0 <= 1_000_000_000 }) ?? true,
               Locale.commonISOCurrencyCodes.contains(currency) else { return nil }
         self.capacity = capacity
         self.price = price
         self.currency = currency
+        self.tankCapacity = tankCapacity
+        self.fuelPrice = fuelPrice
     }
 
     public func kWh(points: Double) -> Double { points * capacity / 100 }
@@ -57,6 +64,14 @@ public struct ElectricityRate: Codable, Equatable, Sendable {
     public func cost(points: Double) -> Decimal? {
         guard let price, let percent = Decimal(string: String(points)), let kWh = Decimal(string: String(capacity)) else { return nil }
         return percent * kWh / 100 * price
+    }
+
+    public func litres(points: Double) -> Double? { tankCapacity.map { points * $0 / 100 } }
+
+    public func petrolCost(points: Double) -> Decimal? {
+        guard let fuelPrice, let tankCapacity, let tank = Decimal(string: String(tankCapacity)),
+              let percent = Decimal(string: String(points)) else { return nil }
+        return percent * tank / 100 * fuelPrice
     }
 
     /// Accept a single decimal separator, never silently parse a prefix or interpret grouping.
@@ -84,15 +99,36 @@ public struct DriveFuel: Equatable, Sendable {
     public let first: Int?
     public let last: Int?
     public let status: Status
+    public let points: Double?
+    fileprivate let steps: [EnergyVisit.Step]
     fileprivate static let refillThreshold = 5
     fileprivate static let coverageWindow = 600
 
-    fileprivate init(_ rows: [EnergyReading], complete: Bool) {
+    fileprivate init(_ rows: [EnergyReading], complete: Bool, recovered: Bool = false, visitStart: Date? = nil) {
         first = rows.first?.freshFuel
         last = rows.last?.freshFuel
         let levels = rows.compactMap(\.freshFuel)
         let pairs = zip(rows, rows.dropFirst())
-        if !EnergyLog.refuels(rows).isEmpty {
+        let refills = EnergyLog.refuels(rows)
+        let samples = EnergyLog.fuelSamples(rows)
+        let start = visitStart ?? rows.first?.date ?? .distantPast
+        steps = zip(samples, samples.dropFirst()).compactMap { a, b in
+            let drop = a.fuel - b.fuel
+            return drop > 0 ? .init(from: max(a.date, start), to: max(b.date, start), change: Double(drop)) : nil
+        }
+        // A gap with a rising gauge cannot establish how much was filled or used.
+        // A repeated vehicle report is also insufficient to measure a change.
+        if let first, let last, samples.count > 1,
+           samples.last?.time == rows.last?.driveReportedAt,
+           samples.last?.fuel == last,
+           !recovered || (rows.allSatisfy({ !$0.connected }) && first >= last) {
+            let added = refills.reduce(0) { $0 + $1.after - $1.before }
+            let net = max(0, first - last + added)
+            points = net == 0 && rows.contains(where: { $0.engineRunning == true }) ? nil : Double(net)
+        } else {
+            points = nil
+        }
+        if !refills.isEmpty {
             status = .possibleRefuel
         } else if rows.contains(where: { $0.engineRunning == true }) {
             status = .engine
@@ -168,6 +204,36 @@ public struct EnergyVisit: Identifiable, Equatable, Sendable {
         }
     }
     fileprivate let steps: [Step]
+    fileprivate let gainSteps: [Step]
+
+    /// Observed battery changes in either direction. Coarse samples miss
+    /// consumption and replenishment that occur between reports.
+    public func batteryDraw(in period: DateInterval) -> Double {
+        guard kind == .drive, overlaps(period) else { return 0 }
+        if gap != nil { return points }
+        return steps.reduce(0) { $0 + $1.change * $1.fraction(in: period) }
+    }
+
+    public func batteryGain(in period: DateInterval) -> Double {
+        guard kind == .drive, overlaps(period), gap == nil else { return 0 }
+        return gainSteps.reduce(0) { $0 + $1.change * $1.fraction(in: period) }
+    }
+
+    public var fuelPoints: Double? {
+        guard kind == .drive else { return nil }
+        if mode == .electric { return 0 }
+        if mode == .fuel && fuel?.points == 0 { return nil }
+        return fuel?.points
+    }
+
+    public func fuelPoints(in period: DateInterval) -> Double? {
+        guard overlaps(period), let points = fuelPoints else { return nil }
+        if gap != nil || (start >= period.start && end <= period.end) || points == 0 { return points }
+        guard let fuel else { return nil }
+        let total = fuel.steps.reduce(0) { $0 + $1.change }
+        guard total > 0 else { return nil }
+        return points * fuel.steps.reduce(0) { $0 + $1.change * $1.fraction(in: period) } / total
+    }
 
     public func overlaps(_ period: DateInterval) -> Bool {
         // An unobserved interval may span nights parked. Count it once on
@@ -276,7 +342,8 @@ public struct EnergyLog: Codable, Equatable, Sendable {
         return EnergyVisit(kind: .drive, id: .recovered(bounds), start: a.date, end: b.date,
                            initial: initial, final: final, distance: last - first,
                            hasMeasurement: initial > final, partial: false, chargingMode: nil,
-                           fuel: DriveFuel([a, b], complete: initial > final && !a.connected && !b.connected), steps: [])
+                           fuel: DriveFuel([a, b], complete: initial > final && !a.connected && !b.connected, recovered: true),
+                           steps: [], gainSteps: [])
     }
 
     public var visits: [EnergyVisit] {
@@ -352,32 +419,47 @@ public struct EnergyLog: Codable, Equatable, Sendable {
         Self.refuels(readings).filter { period.start <= $0.id && $0.id < period.end }.reversed()
     }
 
-    fileprivate static func refuels(_ rows: [EnergyReading]) -> [Refuel] {
-        var last: (time: Int, fuel: Int, km: Double?)?
-        var rise: (start: Int, before: Int, detected: Date?)?
-        var stops: [Refuel] = []
+    fileprivate struct FuelSample {
+        let time: Int
+        let fuel: Int
+        let km: Double?
+        let date: Date
+    }
+
+    fileprivate static func fuelSamples(_ rows: [EnergyReading]) -> [FuelSample] {
+        var samples: [FuelSample] = []
         for row in rows {
-            guard let fuel = row.freshFuel, let time = row.driveReportedAt else { continue }
-            if let last {
-                guard time > last.time else { continue }
-                // Several rises at one stop can be a single fill. Keep the
-                // first detection time and show the latest reported gauge.
-                if fuel < last.fuel || row.odo == nil || row.odo != last.km ||
-                    time - (rise?.start ?? time) > DriveFuel.coverageWindow {
-                    rise = nil
-                }
-                if fuel > last.fuel {
-                    var event = rise ?? (start: time, before: last.fuel, detected: nil)
-                    if fuel - event.before >= DriveFuel.refillThreshold {
-                        if event.detected != nil { stops.removeLast() }
-                        let detected = event.detected ?? row.date
-                        stops.append(Refuel(id: detected, before: event.before, after: fuel))
-                        event.detected = detected
-                    }
-                    rise = event
-                }
+            guard let fuel = row.freshFuel, let time = row.driveReportedAt,
+                  time > (samples.last?.time ?? 0) else { continue }
+            samples.append(FuelSample(time: time, fuel: fuel, km: row.odo, date: row.date))
+        }
+        return samples
+    }
+
+    fileprivate static func refuels(_ rows: [EnergyReading]) -> [Refuel] {
+        var rise: (start: Int, before: Int, km: Double?, detected: Date?)?
+        var stops: [Refuel] = []
+        let samples = fuelSamples(rows)
+        for (last, sample) in zip(samples, samples.dropFirst()) {
+            let fuel = sample.fuel
+            let time = sample.time
+            // Several rises at one stop can be a single fill. Keep the
+            // first detection time and show the latest reported gauge.
+            let nearStop = rise?.km.flatMap { origin in sample.km.map { abs($0 - origin) <= 0.2 } } ?? false
+            if fuel < last.fuel || !nearStop ||
+                time - (rise?.start ?? time) > DriveFuel.coverageWindow {
+                rise = nil
             }
-            last = (time, fuel, row.odo)
+            if fuel > last.fuel {
+                var event = rise ?? (start: time, before: last.fuel, km: sample.km, detected: nil)
+                if fuel - event.before >= DriveFuel.refillThreshold {
+                    if event.detected != nil { stops.removeLast() }
+                    let detected = event.detected ?? sample.date
+                    stops.append(Refuel(id: detected, before: event.before, after: fuel))
+                    event.detected = detected
+                }
+                rise = event
+            }
         }
         return stops
     }
@@ -445,6 +527,10 @@ private struct VisitBuilder {
             let delta = kind == .drive ? x - y : y - x
             return delta > 0 ? .init(from: a.date, to: b.date, change: delta) : nil
         }
+        let gainSteps = kind == .drive ? zip(rows, rows.dropFirst()).compactMap { a, b -> EnergyVisit.Step? in
+            guard let x = a.level, let y = b.level, y > x else { return nil }
+            return .init(from: a.date, to: b.date, change: y - x)
+        } : []
         if initial != firstLevel {
             steps.insert(.init(from: first.date, to: first.date, change: abs(initial - firstLevel)), at: 0)
         }
@@ -455,12 +541,12 @@ private struct VisitBuilder {
             let baseline = parked.flatMap { moved || first.t - $0.t <= DriveFuel.coverageWindow ? $0 : nil }
             let evidence = baseline.map { [$0] + rows } ?? rows
             let complete = !partial && (moved || stationaryStart) && (distance ?? 0) > 0 && initial > final
-            fuel = DriveFuel(evidence, complete: complete)
+            fuel = DriveFuel(evidence, complete: complete, visitStart: first.date)
         }
         return EnergyVisit(kind: kind, id: .session(first.t), start: first.date, end: last.date,
                            initial: initial, final: final, distance: distance,
                            hasMeasurement: rows.count > 1 || initial != firstLevel,
                            partial: partial || (parked == nil && !stationaryStart),
-                           chargingMode: mode, fuel: fuel, steps: steps)
+                           chargingMode: mode, fuel: fuel, steps: steps, gainSteps: gainSteps)
     }
 }

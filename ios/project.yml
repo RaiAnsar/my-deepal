@@ -18,7 +18,7 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "10"
+    CURRENT_PROJECT_VERSION: "15"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     SWIFT_STRICT_CONCURRENCY: complete
 packages:
@@ -60,6 +60,7 @@ targets:
         UIBackgroundModes:
           - remote-notification
           - bluetooth-central
+        NSFaceIDUsageDescription: Confirm each door, window and trunk action and authorize control PIN setup.
         NSBluetoothAlwaysUsageDescription: My Deepal reads battery, fault code and engine data from your OBD dongle over Bluetooth.
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true

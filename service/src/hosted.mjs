@@ -1,8 +1,10 @@
 // The public API never falls back to the private "main" object or its bearer token.
 // Namespace prefixes are fixed here. No URL, car ID or session from a caller selects a car.
 import { timingSafeEqual } from 'node:crypto';
-import { DeepalConnectionError, DeepalRateLimitError, DeepalAPIError, DeepalAuthError } from './deepal/errors.js';
+import { DeepalConnectionError, DeepalRateLimitError, DeepalAPIError, DeepalAuthError, DeepalIncompleteLoginError } from './deepal/errors.js';
+import { control } from './controls.mjs';
 import { loginRegion } from './region.mjs';
+import { signInFailure, expireSignInFailure } from './signin-support.mjs';
 
 const ttl = 30 * 86400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -20,7 +22,8 @@ const reject = message => json({error:'invalid_request', message},400);
 const limited = () => json({error:'slow_down', message:'Please wait a minute before trying again.'},429);
 const select = (env, kind, id) => env.CAR.get(env.CAR.idFromName('community:' + kind + ':' + id));
 const setCookie = grant => ({'Set-Cookie': cookie + '=' + grant + '; Max-Age=' + (grant ? ttl : 0) + '; Path=/; Secure; HttpOnly; SameSite=Strict'});
-const allowed = new Set(['GET state','GET settings','GET events','GET history','PUT settings',
+const controlRoutes = new Set(['POST control/challenge','POST control/confirm']);
+const allowed = new Set([...controlRoutes,'GET state','GET settings','GET events','GET history','PUT settings',
   'POST devices','POST live-activity','POST command','POST logout']);
 
 // Registered sales countries on the Latin America cluster. Older clients
@@ -30,22 +33,36 @@ const latin = new Set(['BR','CL','CO','CR','EC','MX','PE']);
 const signInErrors = {
   expired: 'This sign-in expired, was replaced or was already used. Request a new email code.',
   attempts: 'Too many attempts. Request a new email code.',
-  rejected: 'Changan declined this sign-in. Check the registered country and use the newest email code.',
+  invalid_code: 'Changan did not accept this verification code. Request a new code in My Deepal and use the newest email. Codes requested in the official app may be different.',
+  account_not_registered: 'Changan could not find this account in the selected country and server. Check the email, country and server against the account linked to your car in the official app.',
+  rejected: 'Changan declined this sign-in. Check your account details and use the latest code requested in My Deepal.',
+  limited: 'Please wait a minute before trying again.',
   no_vehicle: 'Link one car in the official app and try again.',
-  incomplete: 'Changan did not return a complete account. Check the registered region and request a new code.',
-  unavailable: 'Changan could not be reached. Wait a minute and try again.',
+  incomplete: 'Changan returned incomplete account details. Request a new code.',
+  unavailable: 'Sign-in is temporarily unavailable. Wait a minute and try again.',
+  vehicles: 'Couldn’t load your cars from Changan. Wait a minute and sign in again.',
   busy: 'A sign-in is already in progress. Wait for it to finish.',
 };
-function loginFailure(reason) {
-  if (reason === 'limited') return limited();
-  const status = reason === 'unavailable' || reason === 'incomplete' ? 502 : reason === 'busy' ? 409 : 400;
-  return json({error:reason,message:signInErrors[reason]},status);
+function loginFailure(reason, reference, stage) {
+  const status = reason === 'limited' ? 429 : reason === 'busy' ? 409 :
+    ['unavailable','incomplete','vehicles'].includes(reason) ? 502 : 400;
+  const message = stage === 'request' && reason === 'rejected'
+    ? 'Changan declined the email code request.' : signInErrors[reason];
+  return json({error:reason === 'limited' ? 'slow_down' : reason, reference,
+    message:reference ? message + ' Reference ' + reference : message},status);
 }
-function classify(error) {
+function classify(error, stage) {
   if (error instanceof DeepalRateLimitError) return 'limited';
-  if (error instanceof DeepalConnectionError || error.statusCode >= 500) return 'unavailable';
+  if (error instanceof DeepalConnectionError || error?.statusCode >= 500) return 'unavailable';
+  if (error instanceof DeepalIncompleteLoginError) return 'incomplete';
   if (error instanceof DeepalAuthError && !error.statusCode) return 'incomplete';
-  if (error instanceof DeepalAPIError || error instanceof DeepalAuthError) return 'rejected';
+  if (error instanceof DeepalAPIError || error instanceof DeepalAuthError) {
+    if (stage === 'verify') {
+      if (error.code === 'CAC_1_1_01_024') return 'account_not_registered';
+      if (['CAC_1_1_01_053','APP_1_1_07_002'].includes(error.code)) return 'invalid_code';
+    }
+    return 'rejected';
+  }
   return 'unavailable';
 }
 
@@ -56,7 +73,10 @@ export async function community(request, env) {
   const login = route === 'POST login/request' || route === 'POST login/verify';
   if (!login && !allowed.has(route)) return json({error:'not_found'},404);
   const origin = request.headers.get('origin');
-  const native = !origin && request.headers.get('x-my-deepal-client') === 'ios';
+  const protectedRoute = controlRoutes.has(route);
+  const clientName = request.headers.get('x-my-deepal-client');
+  const native = !origin && (clientName === 'ios' || (protectedRoute && clientName === 'android'));
+  if (protectedRoute && !native) return deny();
   // The web app uses only a same-origin, HttpOnly cookie. No CORS or form posts.
   if (origin && origin !== url.origin) return deny();
   if (request.method !== 'GET' && !native && origin !== url.origin) return deny();
@@ -85,7 +105,7 @@ export async function community(request, env) {
       const address = await hash(email);
       const nonce = random();
       const ok = await select(env,'code',address).beginCode(email,region,await hash(nonce));
-      if (ok?.error) return loginFailure(ok.error);
+      if (ok?.error) return loginFailure(ok.error,ok.reference,'request');
       return ok ? json({challenge:address+'.'+nonce,region}) : limited();
     }
     if (route === 'POST login/verify') {
@@ -94,7 +114,7 @@ export async function community(request, env) {
       if (!address) return loginFailure('expired');
       if (!/^\d{4,8}$/.test(code)) return reject('Enter the digits from your email code.');
       const result = await select(env,'code',address).finishCode(await hash(nonce),code);
-      if (!result || result.error) return loginFailure(result?.error || 'expired');
+      if (!result || result.error) return loginFailure(result?.error || 'expired',result?.reference);
       if (native) return json(result);
       const binding = await hash('view:' + result.access);
       return json({state:{...result.state,binding,localScope:result.localScope}},200,setCookie(result.access));
@@ -109,7 +129,8 @@ export async function community(request, env) {
     const view = request.headers.get('x-my-deepal-view');
     if (!native && (view || route !== 'GET state') && binding !== view) return deny();
     if (!native && !['GET state','GET history','GET events','POST logout','POST command'].includes(route)) return deny();
-    const result = await select(env,'owner',account).access(await hash(secret),route,body);
+    const wrapping = protectedRoute ? await hash('mydeepal/control/wrap/v1:' + secret) : null;
+    const result = await select(env,'owner',account).access(await hash(secret),route,body,wrapping);
     if (!result) return deny();
     if (result.error === 'busy') return json({error:'busy',message:'Wait for the current request to finish, then try again.'},409);
     if (!native && route === 'GET state') result.binding = binding;
@@ -134,7 +155,7 @@ export async function beginCode(car,email,region,digest) {
     await car.store.put('code',keep ? {...previous,lastRequest:sent} : {sent});
     const client = car.makeClient(region);
     try { await client.requestEmailCode(email); }
-    catch (err) { return {error:classify(err)}; }
+    catch (err) { return signInFailure(car.env,'request',region,classify(err),err); }
     await car.store.setAlarm((sent+600)*1000);
     await car.store.put('code',{sent,email,digest,session:client.getSession(),attempts:0});
     return true;
@@ -155,21 +176,27 @@ export async function finishCode(car,digest,code) {
     const client = car.makeClient(pending.session);
     try { await client.loginWithEmailCode(pending.email,code); }
     catch (err) {
-      const reason = classify(err);
+      const reason = classify(err,'verify');
       if (reason === 'unavailable' || reason === 'limited') {
         await car.store.put('code',{...pending,retryAfter:now()+60});
       }
-      return {error:reason};
+      return signInFailure(car.env,'verify',pending.session,reason,err,code);
     }
     await car.store.delete('code');
     await car.store.deleteAlarm();
     const session = client.getSession();
     if (!session.accessToken || !session.userId ||
-        !['number','string'].includes(typeof session.userId) || !String(session.userId).trim()) return {error:'incomplete'};
+        !['number','string'].includes(typeof session.userId) || !String(session.userId).trim()) {
+      return signInFailure(car.env,'verify',pending.session,'incomplete');
+    }
     const account = await hash(JSON.stringify([session.environment,session.country,String(session.userId)]));
     const secret = random();
     const accepted = await select(car.env,'owner',account).acceptOwner(session,await hash(secret));
-    if (!accepted) return {error:'no_vehicle'};
+    if (!accepted) return signInFailure(car.env,'vehicles',session,'no_vehicle');
+    // Unlike contention on the code lock above, this challenge was already
+    // consumed at Changan. Waiting cannot make it usable again.
+    if (accepted.error === 'busy') return {error:'expired'};
+    if (accepted.error) return accepted;
     return {...accepted,access:account+'.'+secret};
   });
 }
@@ -213,7 +240,11 @@ async function energyScope(session,vehicle) {
 export async function acceptOwner(car,session,digest) {
   const result = await changeOwner(car,async () => {
     const client = car.makeClient(session);
-    const vehicles = await client.getVehicles();
+    let vehicles;
+    try { vehicles = await client.getVehicles(); }
+    catch (err) {
+      return signInFailure(car.env,'vehicles',session,classify(err),err);
+    }
     if (vehicles.length !== 1 || !vehicles[0].carId) return null;
     const vehicle = vehicles[0];
     const localScope = await energyScope(session,vehicle);
@@ -224,13 +255,13 @@ export async function acceptOwner(car,session,digest) {
     else await releasePush(car);
     const expires = now()+ttl;
     await car.store.setAlarm((now()+15)*1000);
-    await car.store.put({grant:{digest,expires}, session:client.getSession(),vehicle,
-      devices:{},activity:null,activityToken:null,lastClimate:null,climateTimer:null,meta:{session:'ok',failures:0}});
+    await car.store.put({controlKey:null,controlRequest:null,grant:{digest,expires}, session:client.getSession(),vehicle,
+      devices:{},activity:null,activityToken:null,lastClimate:null,lastAccess:null,climateTimer:null,meta:{session:'ok',failures:0}});
     car.deepal = client;
     await car.poll();
     return {state:await car.getState(),localScope};
   });
-  if (result?.error) throw new Error('Account busy');
+  if (result?.error && result.error !== 'busy') return {...result,error:'vehicles'};
   return result;
 }
 
@@ -240,7 +271,7 @@ async function valid(car,digest) {
   const grant = await car.store.get('grant');
   return grant && grant.expires > now() && timingSafeEqual(encode(digest),encode(grant.digest));
 }
-export function access(car,digest,route,body) {
+export function access(car,digest,route,body,wrapping) {
   if (route === 'POST logout') return valid(car,digest).then(ok => ok ? changeOwner(car,async () => {
     if (!await valid(car,digest)) return null;
     await erase(car);
@@ -249,6 +280,7 @@ export function access(car,digest,route,body) {
   if (car.changing) return {error:'busy'};
   return car.track((async () => {
     if (!await valid(car,digest)) return null;
+    if (controlRoutes.has(route)) return control(car,digest,wrapping,route,body);
     switch (route) {
       case 'GET state': {
         const state = await car.getState();
@@ -314,7 +346,7 @@ export async function accountAlarm(car) {
       return;
     }
     const grant = await car.store.get('grant');
-    if (!grant) return;
+    if (!grant) return expireSignInFailure(car.store);
     if (grant.expires<=now()) {
       if (car.tasks.size>1) await car.store.setAlarm(Date.now()+60000);
       else await erase(car);

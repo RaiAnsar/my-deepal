@@ -24,6 +24,18 @@ private extension EnergyLog {
         guard let rate, let cost = rate.cost(points: points) else { return nil }
         return cost.formatted(.currency(code: rate.currency))
     }
+
+    func fuelAmount(_ points: Double) -> String {
+        if let litres = rate?.litres(points: points) {
+            return litres.formatted(.number.precision(.fractionLength(0...2))) + " L"
+        }
+        return points.formatted(.number.precision(.fractionLength(0...1))) + "% of tank"
+    }
+
+    func petrolMoney(_ points: Double) -> String? {
+        guard let rate, let cost = rate.petrolCost(points: points) else { return nil }
+        return cost.formatted(.currency(code: rate.currency))
+    }
 }
 
 private func kmText(_ km: Double) -> String { km.formatted(.number.precision(.fractionLength(0...1))) + " km" }
@@ -64,29 +76,7 @@ struct EnergyView: View {
                         ContentUnavailableView("Set up your car", systemImage: "car.side", description: Text("Add your service in Car settings to load energy history."))
                     } else {
                         if let battery = model.state?.battery {
-                            NavigationLink { ChargingView(model: model) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "bolt.car.fill").font(.title2).foregroundStyle(Color.accentColor)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Charging").font(.headline)
-                                        Text(Format.chargeStateWords(battery)).font(.subheadline).foregroundStyle(Theme.muted)
-                                        Text((model.loadError == nil ? "" : "Saved · ") + Format.updatedAgo(model.state?.updatedAt))
-                                            .font(.caption)
-                                            .foregroundStyle(model.loadError != nil || Format.isStale(model.state?.updatedAt) ? Theme.warn : Theme.muted)
-                                    }
-                                    Spacer()
-                                    if let limit = battery.limitPercent {
-                                        VStack(alignment: .trailing, spacing: 2) {
-                                            Text("Limit \(limit)%").font(.subheadline)
-                                            if battery.limitReportedAt != model.state?.updatedAt || battery.limitReportedAt == nil {
-                                                Text(battery.limitReportedAt.map { Format.updatedAgo($0) } ?? "Time unknown")
-                                                    .font(.caption).foregroundStyle(Theme.muted)
-                                            }
-                                        }
-                                    }
-                                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted)
-                                }.card(padding: 14)
-                            }.buttonStyle(.plain)
+                            batteryCard(battery)
                         }
                         controls
                         if let error = energy.error {
@@ -104,20 +94,20 @@ struct EnergyView: View {
                             ProgressView("Loading history…").padding(.top, 40)
                         } else {
                             let visible = energy.visits.filter { filter.includes($0) && $0.overlaps(period) }
-                            if visible.contains(where: \.hasMeasurement) { summary(visible) }
-                            if filter == .drives, let mileage = log.mileage(in: period) {
+                            if visible.contains(where: { $0.hasMeasurement || $0.fuelPoints != nil }) { summary(visible) }
+                            if filter == .drives, let mileage = log.mileage(in: period), !visible.isEmpty || mileage.first != mileage.latest {
                                 mileageRow(mileage)
                             }
                             if filter == .drives {
                                 refuels
                             }
-                            if log.rate?.price == nil { rateLink }
                             if visible.isEmpty {
-                                empty
+                                if energy.error == nil && energy.storageError == nil { empty }
                             } else {
                                 visitList(visible)
                                 explanation
                             }
+                            if log.rate?.price == nil || (filter == .drives && (log.rate?.tankCapacity == nil || log.rate?.fuelPrice == nil)) { rateLink }
                         }
                     }
                 }
@@ -130,11 +120,18 @@ struct EnergyView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showRate = true } label: {
-                        Label("Electricity cost", systemImage: "slider.horizontal.3")
+                        Label("Energy costs", systemImage: "slider.horizontal.3")
                     }.disabled(!model.isConfigured)
                 }
             }
-            .refreshable { await energy.refresh(force: true) }
+            .refreshable {
+                await model.load()
+                await energy.refresh(force: true)
+            }
+            .task(id: phase) {
+                // Re-read the service cache while this tab is visible, including a cold start here.
+                if phase == .active { await model.pollWhileVisible() }
+            }
             .onChange(of: phase) { _, value in
                 if value == .active && followingToday { date = .now }
             }
@@ -173,6 +170,55 @@ struct EnergyView: View {
             }
             #endif
         }
+    }
+
+    private func batteryCard(_ battery: ServiceState.Battery) -> some View {
+        let stacked = size >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 15))
+        return NavigationLink { ChargingView(model: model) } label: {
+            TimelineView(.periodic(from: .now, by: 30)) { clock in
+                let saved = model.loadError != nil || Format.isStale(model.state?.updatedAt, now: clock.date)
+                let charging = model.state?.isCharging == true
+                let accent = saved ? Theme.muted : (charging ? Theme.charging : Color.accentColor)
+                HStack(spacing: 8) {
+                    layout {
+                        if let percent = battery.percent, (0...100).contains(percent) {
+                            ZStack {
+                                Circle().stroke(Theme.well, lineWidth: 5)
+                                Circle().trim(from: 0, to: percent / 100)
+                                    .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                Text(Format.percent(percent)).font(.headline).lineLimit(1)
+                                    .minimumScaleFactor(0.6).padding(6)
+                            }
+                            .frame(width: stacked ? 86 : 64, height: stacked ? 86 : 64)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Battery " + Format.percent(percent))
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Format.chargeStateWords(battery)).font(.headline)
+                            if !saved && charging, let minutes = battery.minutesToFull, minutes > 0 {
+                                Text(Format.duration(minutes: minutes) + " to full").font(.subheadline).foregroundStyle(accent)
+                            } else if let km = battery.rangeKm {
+                                Text(Format.km(km) + " electric range").font(.subheadline).foregroundStyle(Theme.muted)
+                            }
+                            if let limit = battery.limitPercent {
+                                let when = battery.limitReportedAt == model.state?.updatedAt && battery.limitReportedAt != nil
+                                    ? "" : " · " + (battery.limitReportedAt.map { Format.updatedAgo($0, now: clock.date) } ?? "Time unknown")
+                                Text("Limit \(limit)%" + when).font(.footnote).foregroundStyle(Theme.muted)
+                            }
+                            Text((saved ? "Saved · " : "") + Format.updatedAgo(model.state?.updatedAt, now: clock.date))
+                                .font(.caption).foregroundStyle(saved ? Theme.warn : Theme.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted)
+                }
+                .monospacedDigit().card(padding: 16)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens charging settings")
     }
 
     private var controls: some View {
@@ -221,15 +267,49 @@ struct EnergyView: View {
 
     private func summary(_ visits: [EnergyVisit]) -> some View {
         let points = visits.reduce(0) { $0 + $1.points(in: period) }
+        let drawn = visits.reduce(0) { $0 + $1.batteryDraw(in: period) }
+        let gained = visits.reduce(0) { $0 + $1.batteryGain(in: period) }
+        let fuel = visits.compactMap { $0.fuelPoints(in: period) }
+        let fuelTotal = fuel.reduce(0, +)
         let recovered = visits.filter { $0.gap != nil }
-        let incomplete = recovered.contains { !$0.hasMeasurement }
-        let unavailable = incomplete && points == 0
+        let unavailable = !visits.contains(where: \.hasMeasurement)
+        let incomplete = visits.contains { !$0.hasMeasurement || $0.partial }
+        let fuelIncomplete = fuel.count != visits.count
+        let electricCost = unavailable ? nil : log.rate?.cost(points: points)
+        let fuelCost = fuel.isEmpty ? nil : (fuelTotal == 0 ? Decimal.zero : log.rate?.petrolCost(points: fuelTotal))
+        let completeCost = !incomplete && !fuelIncomplete && electricCost != nil && fuelCost != nil
         let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 10))
         return VStack(alignment: .leading, spacing: 18) {
             layout {
-                let label = recovered.isEmpty ? "Battery used" : "Est. battery use"
-                figure(filter == .charges ? "Battery added" : label, unavailable ? "Unknown" : log.amount(points))
-                if let cost = log.money(points) { figure("Est. cost", unavailable ? "—" : cost) }
+                figure(filter == .charges ? "Battery added" : "Net battery use", unavailable ? "Unknown" : log.amount(points))
+                figure(filter == .charges ? "Est. cost" : "Est. electricity", unavailable ? "—" : (log.money(points) ?? "—"))
+            }
+            if filter == .drives {
+                layout {
+                    figure("Est. petrol used", fuel.isEmpty ? "Unknown" : log.fuelAmount(fuelTotal))
+                    figure("Est. petrol cost", fuelCost.flatMap { cost in log.rate.map { cost.formatted(.currency(code: $0.currency)) } } ?? "—")
+                }
+                if let rate = log.rate, electricCost != nil || fuelCost != nil {
+                    HairlineDivider()
+                    figure(completeCost ? "Est. total cost" : "Known cost estimate",
+                           ((electricCost ?? 0) + (fuelCost ?? 0)).formatted(.currency(code: rate.currency)))
+                }
+                if fuelIncomplete || incomplete {
+                    Text("Some drives have incomplete readings. Costs cover the available observations.")
+                        .font(.footnote).foregroundStyle(Theme.warn)
+                } else if log.rate?.price == nil || (fuelTotal > 0 && fuelCost == nil) {
+                    Text("Add your energy prices to calculate the full cost.")
+                        .font(.footnote).foregroundStyle(Theme.warn)
+                }
+            }
+            if filter != .charges && gained > 0 {
+                VStack(alignment: .leading, spacing: 5) {
+                    LabeledContent("Observed battery drop", value: log.amount(drawn))
+                    LabeledContent("Observed battery gain", value: log.amount(gained))
+                    Text("Battery gains may include energy from the petrol engine and braking.")
+                        .foregroundStyle(Theme.muted)
+                }
+                .font(.footnote)
             }
             if filter == .electric {
                 let count = visits.filter(\.likelyEV).count
@@ -242,12 +322,13 @@ struct EnergyView: View {
                 let distance = recovered.compactMap(\.distance).reduce(0, +)
                 Label(kmText(distance) + " recovered from odometer readings", systemImage: "road.lanes")
                     .font(.footnote.weight(.medium)).foregroundStyle(Theme.muted)
-                if incomplete {
-                    Text("Some recovered distance has no battery drop. Totals exclude those intervals.")
+                if recovered.contains(where: { !$0.hasMeasurement }) {
+                    Text("Some recovered distance has no measurable battery drop.")
                         .font(.footnote).foregroundStyle(Theme.warn)
                 }
             }
             if weekly && !unavailable {
+                if filter != .charges { Text("Net battery use by day").font(.footnote).foregroundStyle(Theme.muted) }
                 WeekChart(start: period.start, visits: visits, log: log, tint: tint) { day in
                     date = day
                     weekly = false
@@ -257,9 +338,14 @@ struct EnergyView: View {
                 HairlineDivider()
                 Button { showRate = true } label: {
                     HStack {
-                        Text(rate.currency + " " + amount.formatted(.number.precision(.fractionLength(0...8))) + " / kWh")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(rate.currency + " " + amount.formatted(.number.precision(.fractionLength(0...8))) + " / kWh")
+                            if filter == .drives, let petrol = rate.fuelPrice {
+                                Text(rate.currency + " " + petrol.formatted(.number.precision(.fractionLength(0...8))) + " / L")
+                            }
+                        }
                         Spacer()
-                        Text("Edit rate")
+                        Text("Edit rates")
                         Image(systemName: "chevron.right").font(.caption)
                     }
                     .font(.footnote.weight(.medium))
@@ -289,18 +375,18 @@ struct EnergyView: View {
         return layout {
             VStack(alignment: .leading, spacing: 4) {
                 Label("Odometer", systemImage: "road.lanes").font(.subheadline.weight(.semibold))
-                Text(kmText(m.first) + " → " + kmText(m.latest))
+                Text(m.first == m.latest ? kmText(m.latest) : kmText(m.first) + " → " + kmText(m.latest))
                     .font(.footnote).foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let distance = m.distance {
+            if let distance = m.distance, distance > 0 {
                 VStack(alignment: size >= .xxLarge ? .leading : .trailing, spacing: 4) {
                     Text(kmText(distance)).font(.headline)
-                        Text("Since " + m.firstAt.formatted(weekly ? .dateTime.weekday().hour().minute() : .dateTime.hour().minute()))
+                    Text("Since " + m.firstAt.formatted(weekly ? .dateTime.weekday().hour().minute() : .dateTime.hour().minute()))
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
             } else {
-                Text(m.first == m.latest ? "First reading" : "Check readings").font(.footnote).foregroundStyle(Theme.muted)
+                Text(m.first == m.latest ? (m.distance == nil ? "First reading" : "Unchanged") : "Check readings").font(.footnote).foregroundStyle(Theme.muted)
             }
         }
         .monospacedDigit()
@@ -321,7 +407,13 @@ struct EnergyView: View {
                             Text("Detected " + stop.id.formatted(.dateTime.weekday().hour().minute()))
                                 .font(.footnote).foregroundStyle(Theme.muted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(stop.before)% → \(stop.after)%").font(.subheadline.weight(.semibold)).monospacedDigit()
+                        VStack(alignment: size >= .xxLarge ? .leading : .trailing, spacing: 3) {
+                            Text("\(stop.before)% → \(stop.after)%").font(.subheadline.weight(.semibold))
+                            if log.rate?.tankCapacity != nil {
+                                Text("Est. " + log.fuelAmount(Double(stop.after - stop.before)) + " added")
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                            }
+                        }.monospacedDigit()
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -331,26 +423,52 @@ struct EnergyView: View {
 
     private var rateLink: some View {
         Button { showRate = true } label: {
-            HStack {
-                Label(log.rate == nil ? "Set battery size and price" : "Set electricity price", systemImage: "bolt.fill")
-                Spacer()
-                Image(systemName: "chevron.right")
-            }
-            .font(.subheadline.weight(.semibold))
-            .card()
+            Label(filter == .drives ? "Set battery and petrol rates" : "Set battery size and electricity rate", systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.accentColor.opacity(0.10), in: Capsule())
         }
     }
 
     private var empty: some View {
-        ContentUnavailableView {
-            Label(filter == .charges ? "No charges recorded" : (filter == .electric ? "No EV drives identified" : "No drives recorded"),
-                  systemImage: filter == .charges ? "powerplug" : "car.side")
-        } description: {
-            Text(filter == .electric ? "Drives with steady fuel and a battery drop can appear here automatically. You can also confirm EV only in a drive’s details." :
-                    "Choose another date or check back after the service records your next \(filter == .charges ? "charge" : "drive").")
-        } actions: {
-            if filter == .electric { Button("View drives") { filter = .drives } }
+        let first = log.readings.first.map { Date(timeIntervalSince1970: TimeInterval($0.t)) }
+        let startsHere = first.map { period.start <= $0 && $0 < period.end } == true
+        let charges = energy.visits.contains { $0.kind == .charge && $0.overlaps(period) }
+        let hasDistance = (log.mileage(in: period)?.distance ?? 0) > 0
+        return VStack(alignment: .leading, spacing: 8) {
+            if filter == .electric {
+                Label("No EV drives identified", systemImage: "bolt.car").font(.headline)
+                Text("Open a recorded drive to mark it as EV only.").foregroundStyle(Theme.muted)
+                Button("View drives") { filter = .drives }.frame(minHeight: 44)
+            } else {
+                let drive = filter == .drives
+                Label(drive ? (hasDistance ? "Distance without a drive" : "No drives in this period") : "No charges in this period",
+                      systemImage: drive ? "car.side" : "powerplug").font(.headline)
+                Group {
+                    if hasDistance && drive {
+                        Text("The odometer changed between reports. There isn’t enough trip data to estimate energy use.")
+                    } else if let first, startsHere {
+                        Text("Your saved history starts \(first.formatted(.dateTime.month(.abbreviated).day().hour().minute())). Earlier activity isn’t included.")
+                    } else if first == nil {
+                        Text("Waiting for the first vehicle report. Pull down to refresh.")
+                    } else {
+                        Text(drive ? "Choose another date to see recorded drives." : "Choose another date to see recorded charges.")
+                    }
+                }.foregroundStyle(Theme.muted)
+                if drive && !hasDistance, let mileage = log.mileage(in: period), mileage.first == mileage.latest {
+                    Label("Odometer " + kmText(mileage.latest), systemImage: "road.lanes")
+                        .font(.footnote).monospacedDigit().foregroundStyle(Theme.muted)
+                }
+                if drive && charges {
+                    Button { filter = .charges } label: {
+                        Label("View charging history", systemImage: "bolt.fill").frame(minHeight: 44)
+                    }
+                }
+            }
         }
+        .font(.subheadline)
+        .card()
     }
 
     private func visitList(_ visits: [EnergyVisit]) -> some View {
@@ -392,6 +510,7 @@ struct EnergyView: View {
 
     private func visitRow(_ visit: EnergyVisit) -> some View {
         let amount = visit.points(in: period)
+        let fuel = visit.fuelPoints(in: period)
         let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
         return HStack(spacing: 12) {
             Image(systemName: visit.kind == .charge ? "powerplug.fill" : (visit.includedInEV ? "bolt.car.fill" : "car.side.fill"))
@@ -417,9 +536,22 @@ struct EnergyView: View {
                 if visit.hasMeasurement {
                     VStack(alignment: size >= .xxLarge ? .leading : .trailing, spacing: 4) {
                         Text(log.amount(amount)).font(.subheadline.weight(.semibold))
-                        if let cost = log.money(amount) {
-                            Text(cost).font(.footnote).foregroundStyle(Theme.muted)
+                        if filter == .drives {
+                            Text(fuel.map(log.fuelAmount) ?? "Fuel unknown")
+                                .font(.footnote).foregroundStyle(Theme.muted)
+                            if let fuel, let cost = log.petrolMoney(fuel) {
+                                Text(cost + " petrol").font(.footnote).foregroundStyle(Theme.muted)
+                            }
                         }
+                        if let cost = log.money(amount) {
+                            Text(visit.kind == .drive ? cost + " electric" : cost).font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
+                } else if filter == .drives, let fuel {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(log.fuelAmount(fuel)).font(.subheadline.weight(.semibold))
+                        if let cost = log.petrolMoney(fuel) { Text(cost).font(.footnote).foregroundStyle(Theme.muted) }
+                        Text("Battery unknown").font(.footnote).foregroundStyle(Theme.muted)
                     }
                 } else {
                     Text(visit.gap == nil ? "One reading" : "Energy unknown").font(.footnote).foregroundStyle(Theme.muted)
@@ -434,13 +566,16 @@ struct EnergyView: View {
     }
 
     private var explanation: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if filter != .charges {
-                Text("Likely EV means the fuel gauge stayed steady as the battery fell. Small fuel use or stops between reports can go undetected. Open a drive to correct it.")
+        DisclosureGroup("How estimates work") {
+            VStack(alignment: .leading, spacing: 6) {
+                if filter != .charges {
+                    Text("Likely EV means the fuel gauge stayed steady as the battery fell. Small fuel use or stops between reports can go undetected. Open a drive to correct it.")
+                }
+                Text("Electricity costs use each drive’s net battery drop after observed gains. Battery energy carried between drives may affect the estimate. Petrol costs use the net fuel gauge drop plus possible refills. These are estimates based on tank capacity and battery capacity. The car doesn’t report exact litres, motor energy or charging losses. Recorded visits split across days. Recovered distance counts on the day it was reported.")
             }
-            Text("Estimates use net battery change and exclude charging losses and petrol. Recorded visits split across days. Recovered distance counts on the day it was reported.")
+            .font(.footnote).foregroundStyle(Theme.muted).padding(.top, 8)
         }
-        .font(.footnote).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+        .font(.subheadline).frame(minHeight: 44).padding(.horizontal, 4)
     }
 }
 
@@ -564,17 +699,19 @@ private struct VisitDetail: View {
                 }
                 if visit.hasMeasurement {
                     Section(visit.gap == nil ? "Full visit estimate" : "Estimate between readings") {
-                        LabeledContent(visit.kind == .charge ? "Added" : "Used", value: energy.log.amount(visit.points))
+                        LabeledContent(visit.kind == .charge ? "Added" : "Net battery use", value: energy.log.amount(visit.points))
+                        if visit.kind == .drive && visit.gap == nil {
+                            let full = DateInterval(start: visit.start, end: visit.end.addingTimeInterval(1))
+                            LabeledContent("Observed battery drop", value: energy.log.amount(visit.batteryDraw(in: full)))
+                            LabeledContent("Observed battery gain", value: energy.log.amount(visit.batteryGain(in: full)))
+                        }
                         if let cost = energy.log.money(visit.points) { LabeledContent("Electricity", value: cost) }
-                        if let distance = visit.distance, distance > 0, let rate = energy.log.rate, !visit.partial {
+                        if let distance = visit.distance, distance > 0, !visit.partial {
                             LabeledContent("Per 100 km", value: energy.log.amount(visit.points * 100 / distance))
-                            if let cost = rate.cost(points: visit.points / distance) {
-                                LabeledContent("Cost per km", value: cost.formatted(.currency(code: rate.currency)))
-                            }
                         }
                     }
                 } else if visit.gap != nil {
-                    Text("Battery level stayed the same or increased. Only distance is available.")
+                    Text("Battery level stayed the same or increased. Battery use is unknown.")
                 } else {
                     Text("Estimating energy needs at least two battery readings.")
                 }
@@ -582,6 +719,27 @@ private struct VisitDetail: View {
                     Section {
                         if let first = fuel.first, let last = fuel.last, visit.start != visit.end || first != last {
                             LabeledContent("Fuel gauge", value: "\(first)% → \(last)%")
+                        }
+                        if let points = visit.fuelPoints {
+                            LabeledContent("Est. petrol used", value: energy.log.fuelAmount(points))
+                            if let rate = energy.log.rate {
+                                let petrolCost = points == 0 ? Decimal.zero : rate.petrolCost(points: points)
+                                if let petrolCost {
+                                    LabeledContent("Est. petrol cost", value: petrolCost.formatted(.currency(code: rate.currency)))
+                                    if visit.hasMeasurement, let electricity = rate.cost(points: visit.points) {
+                                        let total = electricity + petrolCost
+                                        LabeledContent(visit.partial ? "Observed cost estimate" : "Est. total cost", value: total.formatted(.currency(code: rate.currency)))
+                                        if let km = visit.distance, km > 0, !visit.partial {
+                                            LabeledContent("Est. cost per km", value: (total / Decimal(km)).formatted(.currency(code: rate.currency)))
+                                        }
+                                    }
+                                }
+                            }
+                            if let km = visit.distance, km > 0, !visit.partial, let litres = energy.log.rate?.litres(points: points) {
+                                LabeledContent("Est. petrol per 100 km", value: (litres * 100 / km).formatted(.number.precision(.fractionLength(0...1))) + " L")
+                            }
+                        } else {
+                            LabeledContent("Est. petrol used", value: "Unknown")
                         }
                         LabeledContent("Detected", value: fuel.status.title)
                         Picker("Drive mode", selection: Binding(get: { visit.mode }, set: { energy.setMode(visit, $0) })) {
@@ -592,7 +750,7 @@ private struct VisitDetail: View {
                     } header: {
                         Text("Fuel and drive mode")
                     } footer: {
-                        Text(fuel.status.reason + " Your choice overrides detection for this drive.")
+                        Text(fuel.status.reason + " Fuel amounts and costs are gauge estimates. Your choice overrides the detected drive mode.")
                     }
                 }
                 if let error = energy.storageError { Text(error).foregroundStyle(Theme.warn) }

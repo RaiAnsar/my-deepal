@@ -8,6 +8,10 @@ import Testing
         let config = ServiceConfig.onboarding
         StubURLProtocol.register(host: config.baseURL.host!) { request in
             recorder.add(request)
+            if request.url?.lastPathComponent == "confirm" {
+                return (HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"error":"busy"}"#.utf8))
+            }
             let data = request.url?.lastPathComponent == "verify"
                 ? #"{"state":{"session":"ok"},"access":"only-this-grant","localScope":"owner-car"}"# : #"{"ok":true}"#
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(data.utf8))
@@ -21,6 +25,12 @@ import Testing
         #expect(first.value(forHTTPHeaderField: "X-My-Deepal-Client") == "ios")
         #expect(!first.httpShouldHandleCookies)
         let active = ServiceConfig(baseURL: config.baseURL, token: result.access)
+        let ticket = try JSONDecoder().decode(APIClient.ControlChallenge.self, from: Data(
+            #"{"challenge":"test","needsPin":false,"requestId":"correlation"}"#.utf8))
+        #expect(ticket.requestId == "correlation")
+        await #expect(throws: APIError.rejected(code: "busy", message: nil)) {
+            try await APIClient(config: active, session: stubSession()).confirmControl(ticket, signature: "test", safeCode: "")
+        }
         try await APIClient(config: active, session: stubSession()).signOut()
         #expect(recorder.last?.url?.path == "/community/v1/logout")
         #expect(recorder.last?.value(forHTTPHeaderField: "Authorization") == "Bearer only-this-grant")

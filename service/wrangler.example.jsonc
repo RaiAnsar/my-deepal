@@ -20,6 +20,8 @@
   ],
   "vars": {
     "HOSTED_BETA": "off",
+    "HOSTED_CONTROLS": "off",
+    "LOGIN_DIAGNOSTICS": "off",
     // Sales country code for your Changan / Deepal account (e.g. "NO", "AU", "TH", "PK", "GB").
     "COUNTRY": "PK",
     // Gateway environment from homey-deepal / ha-deepal-alternative (e.g. "release_ase", "release_eu").
