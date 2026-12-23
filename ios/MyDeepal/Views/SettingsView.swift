@@ -128,7 +128,7 @@ struct SettingsView: View {
                 if model.settings == nil { await model.loadSettings() }
             }
             .sheet(isPresented: $setupControls) { ControlSheet(model: model, action: .setup).appAppearance() }
-            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy) }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy, state: model.state) }
             .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         }
     }

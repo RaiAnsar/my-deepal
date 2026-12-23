@@ -241,6 +241,31 @@ import Testing
             #expect(ElectricityRate.parse(bad) == nil)
         }
     }
+
+    @Test func currencyFollowsTheAccountCountryBeforeThePhone() {
+        let phone = Locale(identifier: "en_US")
+        #expect(ElectricityRate.defaultCurrency(country: "PK", locale: phone) == "PKR")
+        #expect(ElectricityRate.defaultCurrency(country: "co", locale: phone) == "COP")
+        #expect(ElectricityRate.defaultCurrency(country: "DE", locale: phone) == "EUR")
+        #expect(ElectricityRate.defaultCurrency(country: nil, locale: phone) == "USD")
+        #expect(ElectricityRate.defaultCurrency(country: "", locale: Locale(identifier: "en_GB")) == "GBP")
+        for bad in ["ZZ", "PAK", "P1", "en_US"] {
+            #expect(ElectricityRate.currency(country: bad) == nil)
+        }
+        #expect(ElectricityRate.defaultCurrency(country: "ZZ", locale: Locale(identifier: "en")) == "PKR")
+    }
+
+    @Test func presetsMatchTheReportedSeriesAndAlwaysSave() {
+        #expect(VehiclePreset.suggestions(series: "S05").map(\.capacity) == [27.28, 56.12, 68.8])
+        #expect(VehiclePreset.suggestions(series: "Deepal s07 REEV").allSatisfy { $0.series == "S07" })
+        #expect(VehiclePreset.suggestions(series: nil) == VehiclePreset.all)
+        #expect(VehiclePreset.suggestions(series: "G318") == VehiclePreset.all)
+        #expect(Set(VehiclePreset.all.map(\.id)).count == VehiclePreset.all.count)
+        for preset in VehiclePreset.all {
+            #expect(preset.petrol || preset.tank == nil)
+            #expect(ElectricityRate(capacity: preset.capacity, price: nil, currency: "PKR", tankCapacity: preset.tank) != nil)
+        }
+    }
 }
 
 extension EnergyTests {

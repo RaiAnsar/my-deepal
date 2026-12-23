@@ -93,6 +93,52 @@ public struct ElectricityRate: Codable, Equatable, Sendable {
     }
 }
 
+public extension ElectricityRate {
+    /// The currency used in a two-letter country, when the system knows one that can be saved.
+    static func currency(country: String?) -> String? {
+        guard let code = country?.trimmingCharacters(in: .whitespaces).uppercased(), code.count == 2,
+              code.allSatisfy({ $0.isASCII && $0.isLetter }),
+              let currency = Locale(identifier: "und_" + code).currency?.identifier,
+              Locale.commonISOCurrencyCodes.contains(currency) else { return nil }
+        return currency
+    }
+
+    /// The account country decides first, so an English (US) phone signed in to Pakistan starts in PKR.
+    static func defaultCurrency(country: String?, locale: Locale = .current) -> String {
+        if let currency = currency(country: country) { return currency }
+        if let currency = locale.currency?.identifier, Locale.commonISOCurrencyCodes.contains(currency) { return currency }
+        return "PKR"
+    }
+}
+
+/// Published pack and tank sizes to start from. Markets and model years differ, so owners can still edit them.
+public struct VehiclePreset: Identifiable, Equatable, Sendable {
+    public let series: String
+    public let petrol: Bool
+    public let capacity: Double
+    public let tank: Double?
+
+    public var id: String { series + (petrol ? "-reev-" : "-ev-") + String(capacity) }
+
+    public static let all = [
+        VehiclePreset(series: "S05", petrol: true, capacity: 27.28, tank: 45),
+        VehiclePreset(series: "S05", petrol: false, capacity: 56.12, tank: nil),
+        VehiclePreset(series: "S05", petrol: false, capacity: 68.8, tank: nil),
+        VehiclePreset(series: "S07", petrol: true, capacity: 31.73, tank: nil),
+        VehiclePreset(series: "S07", petrol: true, capacity: 39.05, tank: nil),
+        VehiclePreset(series: "S07", petrol: false, capacity: 79.97, tank: nil),
+        VehiclePreset(series: "L07", petrol: true, capacity: 28.39, tank: nil),
+        VehiclePreset(series: "L07", petrol: true, capacity: 35.07, tank: nil),
+    ]
+
+    /// Only the reported series when it is listed, otherwise every model.
+    public static func suggestions(series: String?) -> [VehiclePreset] {
+        let name = series?.uppercased() ?? ""
+        let matches = all.filter { name.contains($0.series) }
+        return matches.isEmpty ? all : matches
+    }
+}
+
 /// Compare every report, since a refill can hide a drop between equal endpoints.
 public struct DriveFuel: Equatable, Sendable {
     public enum Status: Sendable { case insufficient, steady, changed, engine, possibleRefuel }

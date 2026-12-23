@@ -138,7 +138,7 @@ struct EnergyView: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
                 if followingToday { date = .now }
             }
-            .sheet(isPresented: $showRate) { ElectricitySettings(energy: energy) }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: energy, state: model.state) }
             .sheet(isPresented: $showCalendar) {
                 NavigationStack {
                     DatePicker("Date", selection: $date, in: calendar.startOfDay(for: oldest)...Date.now, displayedComponents: .date)
@@ -511,58 +511,66 @@ struct EnergyView: View {
     private func visitRow(_ visit: EnergyVisit) -> some View {
         let amount = visit.points(in: period)
         let fuel = visit.fuelPoints(in: period)
-        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
         return HStack(spacing: 12) {
             Image(systemName: visit.kind == .charge ? "powerplug.fill" : (visit.includedInEV ? "bolt.car.fill" : "car.side.fill"))
                 .foregroundStyle(tint)
                 .frame(width: 24)
                 .accessibilityHidden(true)
-            layout {
-                VStack(alignment: .leading, spacing: 4) {
-                    if visit.gap != nil {
-                        Text("Recovered · " + visit.end.formatted(.dateTime.weekday().day().month(.abbreviated)))
-                            .font(.subheadline.bold())
-                    } else {
-                        Text(visit.start.formatted(.dateTime.weekday().hour().minute())).font(.subheadline.bold())
-                    }
-                    Text(visit.caption)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.muted)
-                    if visit.gap != nil {
-                        Text(visit.batteryLabel).font(.footnote).foregroundStyle(Theme.muted)
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                if visit.gap != nil {
+                    Text("Recovered · " + visit.end.formatted(.dateTime.weekday().day().month(.abbreviated)))
+                        .font(.subheadline.bold())
+                } else {
+                    Text(visit.start.formatted(.dateTime.weekday().hour().minute())).font(.subheadline.bold())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if visit.hasMeasurement {
-                    VStack(alignment: size >= .xxLarge ? .leading : .trailing, spacing: 4) {
-                        Text(log.amount(amount)).font(.subheadline.weight(.semibold))
+                Text(visit.caption)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                if visit.gap != nil {
+                    Text(visit.batteryLabel).font(.footnote).foregroundStyle(Theme.muted)
+                }
+                // Name each figure. A bare percentage can't say whether it is battery or fuel.
+                if visit.hasMeasurement || (filter == .drives && fuel != nil) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        usage("bolt.fill", visit.kind == .charge ? "Battery added" : "Battery used",
+                              visit.hasMeasurement ? log.amount(amount) : nil,
+                              cost: visit.hasMeasurement ? log.money(amount) : nil)
                         if filter == .drives {
-                            Text(fuel.map(log.fuelAmount) ?? "Fuel unknown")
-                                .font(.footnote).foregroundStyle(Theme.muted)
-                            if let fuel, let cost = log.petrolMoney(fuel) {
-                                Text(cost + " petrol").font(.footnote).foregroundStyle(Theme.muted)
-                            }
-                        }
-                        if let cost = log.money(amount) {
-                            Text(visit.kind == .drive ? cost + " electric" : cost).font(.footnote).foregroundStyle(Theme.muted)
+                            usage("fuelpump.fill", "Fuel used", fuel.map(log.fuelAmount), cost: fuel.flatMap(log.petrolMoney))
                         }
                     }
-                } else if filter == .drives, let fuel {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(log.fuelAmount(fuel)).font(.subheadline.weight(.semibold))
-                        if let cost = log.petrolMoney(fuel) { Text(cost).font(.footnote).foregroundStyle(Theme.muted) }
-                        Text("Battery unknown").font(.footnote).foregroundStyle(Theme.muted)
-                    }
+                    .padding(.top, 4)
                 } else {
                     Text(visit.gap == nil ? "One reading" : "Energy unknown").font(.footnote).foregroundStyle(Theme.muted)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Theme.muted)
         }
         .monospacedDigit()
         .padding(16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private func usage(_ symbol: String, _ title: String, _ value: String?, cost: String?) -> some View {
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(value == nil ? Theme.muted : tint)
+            }
+            .labelStyle(UsageLabelStyle())
+            .foregroundStyle(Theme.muted)
+            if size < .xxLarge { Spacer(minLength: 8) }
+            if let value {
+                Text("\(Text(value).fontWeight(.semibold))\(Text(cost.map { " · " + $0 } ?? "").foregroundStyle(Theme.muted))")
+            } else {
+                Text("Unknown").foregroundStyle(Theme.muted)
+            }
+        }
+        .font(.footnote)
     }
 
     private var explanation: some View {
@@ -576,6 +584,16 @@ struct EnergyView: View {
             .font(.footnote).foregroundStyle(Theme.muted).padding(.top, 8)
         }
         .font(.subheadline).frame(minHeight: 44).padding(.horizontal, 4)
+    }
+}
+
+/// Keeps the icons in one column so the battery and fuel lines align.
+private struct UsageLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.font(.caption).frame(width: 16).accessibilityHidden(true)
+            configuration.title
+        }
     }
 }
 
