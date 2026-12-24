@@ -8,6 +8,7 @@ struct ClimateCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var size
 
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @State private var showTimer = false
 
     private var pending: Bool { model.climateRequest != nil }
@@ -30,11 +31,13 @@ struct ClimateCard: View {
     }
 
     var body: some View {
+        let studio = theme == .studio
         let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         let foreground: Color = colorScheme == .dark ? Theme.ground : .white
         VStack(alignment: .leading, spacing: 10) {
-            layout {
-                VStack(alignment: .leading, spacing: 4) {
+            let header = studio ? AnyLayout(VStackLayout(spacing: 10)) : layout
+            header {
+                VStack(alignment: studio ? .center : .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         if pending {
                             ProgressView().controlSize(.small)
@@ -55,9 +58,12 @@ struct ClimateCard: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: studio ? .center : .leading)
+                if studio {
+                    Image("StudioCabin").resizable().scaledToFit().accessibilityHidden(true)
+                }
                 TargetStepper(value: Binding(get: { model.targetC }, set: model.chooseTemperature),
-                              range: Command.temperatureRange, active: !pending)
+                              range: Command.temperatureRange, active: !pending, large: studio)
                     .disabled(pending)
             }
 
@@ -72,7 +78,7 @@ struct ClimateCard: View {
                     Label((reportedOn ? "Apply " : "Start ") + "\(model.targetC)°", systemImage: reportedOn ? "checkmark" : "play.fill")
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .foregroundStyle(foreground)
-                        .background(Color.accentColor, in: .rect(cornerRadius: Theme.controlRadius))
+                        .background(theme.accent, in: .rect(cornerRadius: Theme.controlRadius))
                 }
                 .disabled(pending)
                 .opacity(pending ? 0.5 : 1)
@@ -177,20 +183,26 @@ struct TargetStepper: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     var active = false
+    var large = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            stepButton("minus") { step(-1) }
-                .disabled(value <= range.lowerBound)
-            Text("\(value)°")
-                .font(.headline.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(active ? Color.accentColor : Color.primary)
-                .frame(minWidth: 40)
-            stepButton("plus") { step(1) }
-                .disabled(value >= range.upperBound)
+        VStack(spacing: 3) {
+            HStack(spacing: 0) {
+                stepButton("minus") { step(-1) }
+                    .disabled(value <= range.lowerBound)
+                Text("\(value)°")
+                    .font(large ? .system(size: 48, weight: .bold) : .headline.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(active && !large ? Color.accentColor : Color.primary)
+                    .frame(minWidth: large ? 110 : 40)
+                stepButton("plus") { step(1) }
+                    .disabled(value >= range.upperBound)
+            }
+            .background(large ? Color.clear : Theme.well, in: .capsule)
+            if large {
+                Text("Target temperature").font(.caption).foregroundStyle(Theme.muted)
+            }
         }
-        .background(Theme.well, in: .capsule)
         .sensoryFeedback(.selection, trigger: value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Target temperature")
@@ -211,7 +223,7 @@ struct TargetStepper: View {
     private func stepButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.subheadline.weight(.semibold))
+                .font(large ? .title2.bold() : .subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())

@@ -65,6 +65,7 @@
   </form>
 </section>
 <section id="car" hidden>
+  <small id="studioModel" hidden></small>
   <div class="row"><h1 id="name"></h1><button id="refresh" class="link">Refresh</button></div>
   <p id="updated"></p>
   <div id="controlPages" class="seg" role="group" aria-label="Controls" hidden>
@@ -89,8 +90,10 @@
   <article id="climate">
     <div class="row"><h3>Climate</h3><b id="cabin"></b></div>
     <div class="row">
+      <button class="studioStep" id="lowerTarget" aria-label="Lower target temperature">−</button>
       <button id="heat">Heat 28°</button>
       <label class="compact">Target<select id="temp"></select></label>
+      <button class="studioStep" id="raiseTarget" aria-label="Raise target temperature">+</button>
       <button id="cool">Cool 20°</button>
     </div>
     <div class="pair">
@@ -122,6 +125,13 @@
   </div>
   <div id="energy" hidden>
     <p id="evSummary" hidden></p>
+    <article id="studioBattery" hidden>
+      <div><small>Battery · last report</small><b id="studioPercent"></b>
+        <progress id="studioGauge" max="100" aria-label="Battery level"></progress>
+        <span id="studioCharge"></span><small id="studioRange"></small>
+      </div>
+      <div class="vehicle" aria-hidden="true"></div>
+    </article>
     <div class="seg"><button id="drives">Drives</button><button id="ev">EV drives</button><button id="charges">Charging</button></div>
     <div class="row" id="period"><div class="seg"><button id="day">Day</button><button id="week">Week</button></div>
       <button id="previous" aria-label="Previous period">‹</button><b id="dates"></b><button id="next" aria-label="Next period">›</button></div>
@@ -170,6 +180,10 @@
   </article>
   </div>
   <div id="diagnostics" hidden>
+    <article id="healthPressure" hidden>
+      <div class="row"><h3>Tire pressure</h3><small>PSI · last report</small></div>
+      <div id="healthWheels"></div>
+    </article>
     <article><small>Last car report</small><h3 id="pack"></h3><p id="packInfo"></p></article>
     <article><h3>Bluetooth diagnostics</h3><p id="diagnosticHelp">Use the native Android or iPhone app to read the S05 battery and check fault codes with a compatible Bluetooth LE adapter.</p>
       <a id="scan" href="/diagnostics" hidden>Open read-only scanner</a>

@@ -64,7 +64,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
             : UIColor(red: 0.31, green: 0.24, blue: 0.72, alpha: 1) })
         case .studio: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
             ? UIColor(red: 0.26, green: 0.88, blue: 0.8, alpha: 1)
-            : UIColor(red: 0, green: 0.45, blue: 0.42, alpha: 1) })
+            : UIColor(red: 0, green: 0.46, blue: 0.5, alpha: 1) })
         }
     }
 }

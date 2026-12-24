@@ -174,7 +174,7 @@ struct EnergyView: View {
     }
 
     private func batteryCard(_ battery: ServiceState.Battery) -> some View {
-        let stacked = size >= .xxLarge
+        let stacked = size >= .xxLarge || theme == .studio
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 15))
         return NavigationLink { ChargingView(model: model) } label: {
             TimelineView(.periodic(from: .now, by: 30)) { clock in
@@ -184,17 +184,29 @@ struct EnergyView: View {
                 HStack(spacing: 8) {
                     layout {
                         if let percent = battery.percent, (0...100).contains(percent) {
-                            ZStack {
-                                Circle().stroke(Theme.well, lineWidth: 5)
-                                Circle().trim(from: 0, to: percent / 100)
-                                    .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                                Text(Format.percent(percent)).font(.headline).lineLimit(1)
-                                    .minimumScaleFactor(0.6).padding(6)
+                            if theme == .studio {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Battery").font(.subheadline).foregroundStyle(Theme.muted)
+                                    Text(Format.percent(percent))
+                                        .font(.system(size: 44, weight: .bold)).minimumScaleFactor(0.7).lineLimit(1)
+                                    ProgressView(value: percent, total: 100).tint(accent)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Battery " + Format.percent(percent))
+                            } else {
+                                ZStack {
+                                    Circle().stroke(Theme.well, lineWidth: 5)
+                                    Circle().trim(from: 0, to: percent / 100)
+                                        .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                    Text(Format.percent(percent)).font(.headline).lineLimit(1)
+                                        .minimumScaleFactor(0.6).padding(6)
+                                }
+                                .frame(width: stacked ? 86 : 64, height: stacked ? 86 : 64)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Battery " + Format.percent(percent))
                             }
-                            .frame(width: stacked ? 86 : 64, height: stacked ? 86 : 64)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Battery " + Format.percent(percent))
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(Format.chargeStateWords(battery)).font(.headline)
@@ -212,7 +224,12 @@ struct EnergyView: View {
                                 .font(.caption).foregroundStyle(saved ? Theme.warn : Theme.muted)
                         }
                     }
-                    Spacer(minLength: 0)
+                    if theme == .studio && size < .xxLarge {
+                        VehicleArtwork(openings: model.state?.openings)
+                            .frame(width: 104)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                     Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted)
                 }
                 .monospacedDigit().card(padding: 16)

@@ -72,15 +72,23 @@ const dashboard = (() => {
     const theme=['milky','studio'].includes(value)?value:'compact';
     document.documentElement.dataset.theme=theme;
     byId('theme').value=theme;
+    if (theme==='studio') byId('raiseTarget').after(byId('heat'));
+    else byId('temp').parentElement.before(byId('heat'));
     show('tabControls',theme==='studio');
     text('tabDiagnostics',theme==='studio'?'Health':'Diagnostics');
     text('tabCar',theme==='studio'?'Home':'Car');
-    if (current && !byId('car').hidden) changeTab(tab);
+    if (current && !byId('car').hidden) {
+      seats(current.capabilities || {});
+      changeTab(tab);
+    }
   }
   function changeTab(next) {
     const studio=byId('theme').value==='studio';
     tab=next==='Controls' && !studio?'Car':next;
     const controls=tab==='Controls';
+    text('studioModel',current.vehicle?.name || 'My car');
+    show('studioModel',studio && tab!=='Car');
+    show('healthPressure',studio && !!current.tires);
     for (const name of ['Car','Controls','Energy','Diagnostics']) {
       byId('tab'+name).setAttribute('aria-pressed',String(name===tab));
     }
@@ -117,8 +125,10 @@ const dashboard = (() => {
     document.documentElement.classList.toggle("android",navigator.userAgent.includes("MyDeepalAndroid/"));
     show('appUpdateLink', /MyDeepalAndroid\/([5-9]|[1-9]\d+)\b/.test(navigator.userAgent));
     for (const part of ['windowsRB0','RB0','windowsRF0','RF0','trunk0','car1','hood0','windowsLB0','LB0','windowsLF0','LF0']) {
-      const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';
-      document.querySelector('.vehicle').append(img);
+      for (const vehicle of document.querySelectorAll('.vehicle')) {
+        const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';
+        vehicle.append(img);
+      }
     }
     let savedTheme;
     try { savedTheme=localStorage.getItem('mydeepal.theme'); } catch {}
@@ -163,10 +173,23 @@ const dashboard = (() => {
       message(); save(); show('pricing',false); draw();
     };
     byId('tires').onclick=()=>show('pressure',byId('pressure').hidden);
-    for (const [id,value] of [['heat',28],['cool',20]]) byId(id).onclick=()=>{
-      byId('temp').value=value;
-      text('on',(current.climate?.on?'Apply ':'Start ')+value+'°');
+    const target=byId('temp');
+    function targetChanged() {
+      text('on',(current.climate?.on?'Apply ':'Start ')+target.value+'°');
       message();
+    }
+    target.onchange=targetChanged;
+    for (const [id,step] of [['lowerTarget',-1],['raiseTarget',1]]) {
+      byId(id).onclick=()=>{
+        const index=target.selectedIndex+step;
+        if (index<0 || index>=target.options.length) return;
+        target.selectedIndex=index;
+        targetChanged();
+      };
+    }
+    for (const [id,value] of [['heat',28],['cool',20]]) byId(id).onclick=()=>{
+      target.value=value;
+      targetChanged();
     };
     for (const [type,label] of [['flash','Flash lights'],['horn','Sound horn'],['find','Flash lights and sound horn']])
       byId(type).onclick=()=>ask(label+'?',{type});
@@ -177,9 +200,24 @@ const dashboard = (() => {
     for (const person of ['driver','passenger']) {
       const row=make('div'); row.className='row';
       const label=person==='driver'?'Driver':'Passenger';
+      row.classList.add('seat');
       row.append(make('b',label));
       for (const [type,name] of [['seatHeat','Heat'],['seatVent','Vent']]) {
         if (!caps[type]?.[person]) continue;
+        const confirmLevel=level=>ask(label+' seat · '+name+' '+(level||'off')+'?',{type,[person]:level});
+        if (byId('theme').value==='studio') {
+          const group=make('div');
+          group.setAttribute('role','group');
+          group.setAttribute('aria-label',label+' '+name);
+          group.append(make('small',type==='seatHeat'?'Heating':'Ventilation'));
+          for (let level=0;level<=3;level++) {
+            const button=make('button',level || 'Off');
+            button.onclick=()=>confirmLevel(level);
+            group.append(button);
+          }
+          row.append(group);
+          continue;
+        }
         const select=make('select');
         select.setAttribute('aria-label',label+' '+name);
         select.add(new Option(name,''));
@@ -187,7 +225,7 @@ const dashboard = (() => {
         select.onchange=()=>{
           if (!select.value) return;
           const level=Number(select.value);select.value='';
-          ask(label+' seat · '+name+' '+(level||'off')+'?',{type,[person]:level});
+          confirmLevel(level);
         };
         row.append(select);
       }
@@ -248,14 +286,26 @@ const dashboard = (() => {
     text('fuelLevel',metric(f.percent,'%'));show('fuelBar',valid(f.percent));byId('fuelBar').value=f.percent||0;
     for (const id of ['flash','horn','find']) show(id,!!caps.flashHorn);
     byId('wheels').replaceChildren();
+    byId('healthWheels').replaceChildren();
     for (const [pos,label] of [['frontLeft','Front left'],['frontRight','Front right'],['rearLeft','Rear left'],['rearRight','Rear right']]) {
       const tire=state.tires?.[pos],psi=valid(tire?.bar)?Math.round(tire.bar*14.5038):'—';
       byId('wheels').append(make('span',label+' · '+psi+(tire?.alarm?' ⚠':'')));
+      const reading=make('div');
+      reading.append(make('small',label),make('b',psi+(tire?.alarm?' ⚠':'')));
+      byId('healthWheels').append(reading);
     }
     seats(caps);
     text('pack',metric(b.percent,'%')+' · '+metric(b.rangeKm,' km electric'));
     text('packInfo',[states[b.chargeState],valid(b.currentA)?metric(b.currentA,' A'):null,
       valid(b.minutesToFull)?metric(b.minutesToFull,' min to full'):null].filter(Boolean).join(' · '));
+    const hasLevel=valid(b.percent) && b.percent>=0 && b.percent<=100;
+    show('studioBattery',hasLevel);
+    if (hasLevel) {
+      text('studioPercent',metric(b.percent,'%'));
+      byId('studioGauge').value=b.percent;
+      text('studioCharge',states[b.chargeState] || 'Charge state unknown');
+      text('studioRange',valid(b.rangeKm)?metric(b.rangeKm,' km electric'):'');
+    }
     const native=navigator.userAgent.includes('MyDeepalAndroid/');
     vehicleControls(state);
     show('scan',native && !sample);

@@ -189,47 +189,11 @@ struct CarStagePanel: View {
     let confirm: (Confirmation) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    private let carLength: CGFloat = 160
-    private let carBeam: CGFloat = 76
-
     private var locked: Bool? { state.locked }
 
     var body: some View {
-        ZStack {
-            Image("CarTop")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: carLength, height: carBeam)
-                .rotationEffect(.degrees(90))
-                .frame(width: carBeam, height: carLength)
-                .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
-                    radius: colorScheme == .dark ? 12 : 8,
-                    y: 4
-                )
-                .accessibilityHidden(true)
-
-            lockBadge
-                .offset(y: 10)
-
-            if let t = state.tires {
-                VStack {
-                    HStack(alignment: .top, spacing: 0) {
-                        TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
-                        Spacer(minLength: 0)
-                        TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
-                    }
-                    Spacer(minLength: 0)
-                    HStack(alignment: .bottom, spacing: 0) {
-                        TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
-                        Spacer(minLength: 0)
-                        TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: carLength + 10)
+        TireDiagram(state: state, minBar: minBar)
+            .overlay { lockBadge.offset(y: 10) }
     }
 
     private var lockBadge: some View {
@@ -271,6 +235,50 @@ struct CarStagePanel: View {
         .disabled(busy || locked == nil || !state.supports(.lock))
         .accessibilityLabel(locked == true ? "Locked" : (unlocked ? "Unlocked" : "Lock state unknown"))
         .accessibilityHint(unlocked ? "Locks the car" : "Unlocks the car")
+    }
+}
+
+struct TireDiagram: View {
+    let state: ServiceState
+    let minBar: Double?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let carLength: CGFloat = 160
+    private let carBeam: CGFloat = 76
+
+    var body: some View {
+        ZStack {
+            Image("CarTop")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: carLength, height: carBeam)
+                .rotationEffect(.degrees(90))
+                .frame(width: carBeam, height: carLength)
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
+                    radius: colorScheme == .dark ? 12 : 8,
+                    y: 4
+                )
+                .accessibilityHidden(true)
+
+            if let t = state.tires {
+                VStack {
+                    HStack(alignment: .top, spacing: 0) {
+                        TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
+                        Spacer(minLength: 0)
+                        TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
+                        Spacer(minLength: 0)
+                        TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: carLength + 10)
     }
 }
 

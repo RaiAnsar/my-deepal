@@ -97,7 +97,8 @@ public final class MainActivity extends Activity {
                     case "/": file="index.html"; type="text/html"; break;
                     case "/style.css": file="style.css"; type="text/css"; break;
                     case "/client.js": case "/energy.js": case "/dashboard.js": file=path.substring(1); type="text/javascript"; break;
-                    case "/icon.png": case "/car.png": file=path.substring(1); type="image/png"; break;
+                    case "/studio-cabin.webp": case "/studio-seat.webp": file=path.substring(1); type="image/webp"; break;
+                    case "/car-top.png": case "/icon.png": case "/car.png": file=path.substring(1); type="image/png"; break;
                     case "/manifest.webmanifest": file="manifest.webmanifest"; type="application/manifest+json"; break;
                     default: return blocked();
                 }

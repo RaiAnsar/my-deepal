@@ -21,6 +21,11 @@ struct RootView: View {
         }
     }
 
+    private var showsCarReport: Bool {
+        selection == .car || selection == .controls ||
+            (theme == .studio && selection == .diagnostics)
+    }
+
     private var tabs: some View {
         TabView(selection: $selection) {
             Tab(theme == .studio ? "Home" : "Car", systemImage: "car.side.fill", value: Section.car) {
@@ -35,10 +40,10 @@ struct RootView: View {
                 EnergyView(model: model)
             }
             Tab(theme == .studio ? "Health" : "Diagnostics", systemImage: "waveform.path.ecg", value: Section.diagnostics) {
-                DiagnosticsView(model: diagnostics, rate: model.energy.log.rate)
+                DiagnosticsView(model: diagnostics, rate: model.energy.log.rate, car: model)
             }
         }
-        .modifier(DashboardSession(model: model, showSettings: $showSettings, carVisible: selection == .car || selection == .controls))
+        .modifier(DashboardSession(model: model, showSettings: $showSettings, carVisible: showsCarReport))
         .onChange(of: theme) { _, value in
             if value != .studio && selection == Section.controls { selection = .car }
         }

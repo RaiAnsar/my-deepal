@@ -41,6 +41,9 @@ struct MainView: View {
                 // Screenshots: -fixtureScroll <section id> scrolls to a section after the first load.
                 .task {
                     let args = ProcessInfo.processInfo.arguments
+                    if controlsOnly, AppEnvironment.isFixtureMode, let page = args.firstIndex(of: "-fixturePage"), page + 1 < args.count {
+                        controlPage = args[page + 1]
+                    }
                     if let s = args.firstIndex(of: "-fixtureSheet"), s + 1 < args.count {
                         try? await Task.sleep(for: .seconds(1))
                         if AppEnvironment.isFixtureMode, args[s + 1] == "control" { model.controlAction = .unlock }
@@ -54,6 +57,7 @@ struct MainView: View {
             }
             .navigationDestination(isPresented: $showCharging) { ChargingView(model: model) }
             .navigationTitle(controlsOnly ? "Controls" : model.vehicleName)
+            .navigationSubtitle(controlsOnly ? model.vehicleName : "")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

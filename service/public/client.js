@@ -264,11 +264,11 @@ function render(state) {
   text('odo', 'ODO · ' + metric(state.odometerKm, ' km'));
   text('fuel', metric(state.fuel?.rangeKm, ' km'));
   text('lock', state.locked == null ? '—' : state.locked ? 'Locked' : 'Unlocked');
-  dashboard.update(state);
   show('climate', (caps?.climate === true && !!state.updatedAt) || state.climateTimer?.status === 'scheduled');
   showTimer(state.climateTimer);
   climateReport(state);
   byId('temp').value = Math.min(32, Math.max(18, Math.round(c.targetC || 22)));
+  dashboard.update(state);
   text('reported', valid(b.limitPercent) ? 'Limit ' + b.limitPercent + '%' : 'Limit unreported');
   show('limitTime', !!b.limitReportedAt && b.limitReportedAt !== state.updatedAt);
   if (b.limitReportedAt) text('limitTime', 'Limit reported ' + new Date(b.limitReportedAt * 1000).toLocaleString());
