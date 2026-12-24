@@ -43,6 +43,14 @@ function setup() {
       if (!objects.has(id)) {
         const car = new Car({storage:new Store(), id},env);
         car.makeClient = session => ({
+          async requestSmsCode(phone,dial) { sent.push([phone,dial,session]); },
+          async loginWithSmsCode(phone,code,dial) {
+            assert.equal(phone,'3001234567');
+            assert.equal(dial,'92');
+            assert.deepEqual(session,region);
+            if (code !== '123456') throw new DeepalAPIError('unverified',{statusCode:200});
+            session = {...session,userId:'one',accessToken:'private-upstream'};
+          },
           async requestEmailCode(email) { sent.push([email,session]); },
           async loginWithEmailCode(email,code) {
             if (code!=='123456') throw new DeepalAPIError('unverified', {statusCode:200});
@@ -60,7 +68,7 @@ function setup() {
       return objects.get(id);
     },
   }};
-  async function call(route, {body,access,web=false,cookie,view,from=origin,method,android=false}={}) {
+  async function call(route, {body,access,web=false,cookie,view,from=origin,method,android=false,userAgent}={}) {
     const data = body && JSON.stringify(body);
     const headers = {'X-My-Deepal-Client':web?'web':android?'android':'ios'};
     if (data) Object.assign(headers,{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(data))});
@@ -68,6 +76,7 @@ function setup() {
     if (cookie) headers.cookie = cookie;
     if (view) headers['X-My-Deepal-View'] = view;
     if (access) headers.authorization = 'Bearer '+access;
+    if (userAgent) headers['User-Agent'] = userAgent;
     const response = await community(new Request(origin+'/community/v1/'+route,{
       method:method || (data?'POST':'GET'),headers,body:data,
     }),env);
@@ -105,6 +114,30 @@ test('only the verified identity chooses a car and a region, and legacy routes s
   for (const route of ['session','pin']) assert.equal((await call(route,{...a,body:{},method:'PUT'})).status,404);
   assert.equal((await call('command',{...a,body:{type:'lock'}})).data.error,'unsupported');
   assert.equal((await login('multi')).status,400);
+});
+
+test('SMS shares the cooldown across national and international input and binds verification to the original destination',async () => {
+  const {call,sent,login} = setup();
+  const send = phone => call('login/request',{body:{phone,region}});
+  for (const phone of ['+44 7700 900123','+92','300abc1234567',12345678,null,'+92 300 1234567 ext 1']) {
+    assert.equal((await send(phone)).status,400);
+  }
+  assert.equal((await call('login/request',{body:{phone:'03001234567',email:'a@b.co',region}})).status,400);
+  assert.deepEqual(sent,[]);
+  const email = await login('one');
+  const {data:{challenge}} = await send('0300 123-4567');
+  assert.ok(challenge && !challenge.includes('3001234567'));
+  assert.deepEqual(sent.at(-1),['3001234567','92',region]);
+  for (const alias of ['+92 300 1234567','00923001234567','3001234567']) {
+    assert.equal((await send(alias)).status,429);
+  }
+  const verify = code => call('login/verify',{body:{challenge,code,email:'two@example.invalid',phone:'other'}});
+  assert.equal((await verify('1234')).status,400);
+  const result = await verify('123456');
+  assert.equal(result.status,200);
+  assert.equal(result.data.access.split('.')[0],email.access.split('.')[0]);
+  assert.equal((await verify('123456')).status,400);
+  assert.equal((await call('state',email)).status,401);
 });
 
 test('the email challenge is single-use, rate limited, region bound and has a bounded number of attempts', async () => {
@@ -601,11 +634,20 @@ test('diagnostics keep HTTP errors and filter untrusted codes, malformed replies
   }
 });
 
+test('an unregistered account is identified even before a code is sent',async t=>{
+  const {request,email,setReply,support} = diagnosticFixture(t);
+  setReply(()=>Response.json({success:false,code:'CAC_1_1_01_024',msg:email}));
+  const {data} = await request(email);
+  assert.equal(data.error,'account_not_registered');
+  assert.equal((await support(data.reference).readSignInFailure()).stage,'request');
+  assert.ok(!data.challenge && !data.message.includes(email));
+});
+
 test('known Changan verification rejections give specific guidance without exposing the provider response',async t=>{
   for (const [code,reason,word] of [
     ['CAC_1_1_01_024','account_not_registered','selected country and server'],
-    ['CAC_1_1_01_053','invalid_code','newest email'],
-    ['APP_1_1_07_002','invalid_code','newest email'],
+    ['CAC_1_1_01_053','invalid_code','newest message'],
+    ['APP_1_1_07_002','invalid_code','newest message'],
   ]) {
     const {send,verify,setReply,support,requests} = diagnosticFixture(t);
     const challenge = await send();
@@ -697,8 +739,139 @@ test('only a still-usable sign-in challenge can ask the user to wait for a busy 
   };
   const {data}=await verify();
   assert.equal(data.error,'expired');
-  assert.match(data.message,/Request a new email code/);
+  assert.match(data.message,/Request a new code/);
   assert.ok(!data.access && !data.reference && !code.store.has('code'));
   assert.equal((await verify()).data.error,'expired');
   assert.equal(objects.size,2);
+});
+
+function enableAnalytics(env) {
+  const events = [];
+  Object.assign(env,{
+    LOGIN_ANALYTICS:'on', ANALYTICS_KEY:'test-only-key-'.repeat(4),
+    ANALYTICS_STORE:{idFromName:name=>name,get:()=>({
+      record:event=>events.push(event),report:days=>({days}),
+    })},
+  });
+  return events;
+}
+
+test('analytics use stable pseudonyms across platforms and retry attempts, while keeping rejected challenges anonymous',async () => {
+  const {env,request,call,objects} = setup();
+  const events = enableAnalytics(env);
+  const email = 'Analytics@example.invalid';
+  const requested = await request(email);
+  const challenge = requested.data.challenge;
+  const verify = (code,options={}) => call('login/verify',{body:{challenge,code},...options});
+  const android = {web:true,userAgent:'Mozilla/5.0 Android MyDeepalAndroid/5'};
+  assert.equal((await verify('000000',android)).status,400);
+  assert.equal((await verify('000000',android)).status,400);
+  assert.equal((await call('login/verify',{body:{challenge:challenge.split('.')[0]+'.'+'a'.repeat(64),code:'123456'}})).status,400);
+  const login = await verify('123456',android);
+  assert.equal(login.status,200);
+  assert.equal((await call('state',{...android,cookie:login.cookie,view:login.data.state.binding})).status,200);
+  assert.equal((await call('state',{...android,cookie:login.cookie,view:login.data.state.binding,userAgent:'Dalvik/2.1.0 (Linux; U; Android 15)'})).status,200);
+  assert.equal((await call('state',{web:true,from:'https://wrong.invalid'})).status,401);
+  assert.equal((await call('state',{access:'a'.repeat(64)+'.'+'b'.repeat(64)})).status,401);
+  assert.equal((await request(email,{web:true,userAgent:'Mozilla/5.0 (iPhone)'})).status,200);
+
+  assert.deepEqual(events.map(e=>[e.platform,e.stage,e.reason]),[
+    ['ios','request','success'],['android','verify','rejected'],['android','verify','rejected'],
+    ['ios','verify','expired'],['android','verify','success'],
+    ['android',undefined,'unavailable'],['android',undefined,'unavailable'],['web','request','success'],
+  ]);
+  const identity = events[0].identity;
+  const account = events[4].account;
+  assert.match(identity,/^[a-f0-9]{64}$/);
+  assert.match(account,/^[a-f0-9]{64}$/);
+  assert.notEqual(identity,challenge.split('.')[0]);
+  for (const i of [1,2,4,7]) assert.equal(events[i].identity,identity);
+  assert.equal(events[3].identity,'');
+  for (const i of [5,6]) assert.equal(events[i].account,account);
+  assert.notEqual(account,[...objects.keys()].find(id=>id.startsWith('community:owner:')).split(':').at(-1));
+  assert.doesNotMatch(JSON.stringify(events),/analytics@example|123456|000000|private-upstream|challengeKnown|accessToken/i);
+  assert.ok(!Object.hasOwn(login.data,'analytics'));
+});
+
+test('failure analytics retain sanitized provider categories even without reference diagnostics',async t=>{
+  const {env,send,verify,setReply} = diagnosticFixture(t);
+  env.LOGIN_DIAGNOSTICS='off';
+  const events = enableAnalytics(env);
+  const challenge = await send();
+  setReply(()=>Response.json({success:false,code:'CAC_1_1_01_024',msg:'private email and verification code 018725'}));
+  const {data} = await verify(challenge);
+  assert.deepEqual(Object.keys(data).sort(),['error','message']);
+  const failure=events[1];
+  assert.equal(failure.reason,'account_not_registered');
+  assert.equal(failure.stage,'verify');
+  assert.equal(failure.country,'PK');
+  assert.equal(failure.environment,'release_ase');
+  assert.equal(failure.changanCode,'CAC_1_1_01_024');
+  assert.equal(failure.httpStatus,200);
+  assert.equal(failure.identity,events[0].identity);
+  assert.doesNotMatch(JSON.stringify(failure),/private email|018725/);
+});
+
+test('analytics account for validation failures and never interrupt a sign-in during a metrics outage',async t=>{
+  const {env,request,login,call} = setup();
+  const events = enableAnalytics(env);
+  await request('bad');
+  await request('valid@example.invalid',{body:{email:'valid@example.invalid',region:{country:'PK',environment:'bad'}}});
+  await call('login/verify',{body:{challenge:'junk',code:'123456'}});
+  assert.deepEqual(events.map(e=>e.reason),['invalid_email','invalid_region','expired']);
+  assert.equal(events[0].identity,'');
+  assert.equal(events[1].identity,'');
+  assert.equal(events[2].identity,'');
+  const limit = env.LOGIN_LIMIT;
+  env.LOGIN_LIMIT = {limit:async ()=>({success:false})};
+  assert.equal((await request('limited@example.invalid')).status,429);
+  assert.equal(events.length,3);
+  env.LOGIN_LIMIT = limit;
+  t.mock.method(console,'warn',()=>{});
+  env.ANALYTICS_STORE.get=()=>({record:()=>{throw new Error('storage failure')}});
+  assert.equal((await login('outage')).status,200);
+  assert.ok(console.warn.mock.callCount()>=2);
+  env.LOGIN_ANALYTICS='off';
+  assert.equal((await login('disabled')).status,200);
+  assert.equal(console.warn.mock.callCount(),2);
+});
+
+test('analytics reports require the private token, enabled flags, and a supported date range',async t=>{
+  const {env} = setup();
+  Object.assign(env,{APP_TOKEN:'operator-only',HOSTED_BETA:'on'});
+  enableAnalytics(env);
+  const {timingSafeEqual} = await import('node:crypto');
+  Object.defineProperty(crypto.subtle,'timingSafeEqual',{value:(a,b)=>timingSafeEqual(new Uint8Array(a),new Uint8Array(b)),configurable:true});
+  t.after(()=>delete crypto.subtle.timingSafeEqual);
+  const report=(query='',token='operator-only',headers={})=>worker.fetch(new Request(origin+'/v1/analytics'+query,{
+    headers:{authorization:'Bearer '+token,...headers},
+  }),env);
+  assert.equal((await report('','wrong')).status,401);
+  assert.equal((await report('', 'operator-only',{origin})).status,404);
+  assert.equal((await report('?days=3')).status,400);
+  const response = await report('?days=30');
+  assert.deepEqual(await response.json(),{days:30});
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  env.LOGIN_ANALYTICS='off';
+  assert.equal((await report()).status,404);
+});
+
+test('an unexpected owner RPC failure retains the known email and the same public error',async ()=>{
+  const {env,request,call} = setup();
+  const events = enableAnalytics(env);
+  const get = env.CAR.get;
+  env.CAR.get = id=>{
+    const car=get(id);
+    if (id.startsWith('community:owner:')) car.acceptOwner=()=>{throw new Error('private internal failure')};
+    return car;
+  };
+  const {data:{challenge}} = await request('owner-rpc@example.invalid');
+  const result = await call('login/verify',{body:{challenge,code:'123456'}});
+  assert.equal(result.status,502);
+  assert.deepEqual(result.data,{error:'failed',message:'The sign-in service is unavailable. Wait a minute and try again.'});
+  assert.equal(events[1].stage,'vehicles');
+  assert.equal(events[1].reason,'unavailable');
+  assert.equal(events[1].identity,events[0].identity);
+  assert.equal(events[1].country,'PK');
+  assert.equal(events[1].account,'');
 });

@@ -230,12 +230,13 @@ class DeepalClient {
       void response.body?.cancel().catch(() => {});
       throw new DeepalConnectionError('Unexpected redirect from Deepal. Check the car before repeating a command.', { statusCode: response.status });
     }
-    const emailLogin = path === this.paths.sendEmailCode || path === this.paths.loginByEmailCode;
+    const codeLogin = path === this.paths.sendEmailCode || path === this.paths.loginByEmailCode ||
+      path === this.paths.sendSmsCode || path === this.paths.loginBySmsCode;
     if ([401,403,429].includes(response.status)) {
       // Keep the HTTP classification even when the gateway sends HTML or
       // malformed JSON. Never include the response body in these exceptions.
       const opts = { statusCode: response.status };
-      if (emailLogin || path === this.paths.vehicles) {
+      if (codeLogin || path === this.paths.vehicles) {
         const payload = await response.json().catch(() => null);
         opts.code = payload?.code;
       }
@@ -246,11 +247,11 @@ class DeepalClient {
     try {
       payload = await response.json();
     } catch (err) {
-      const ErrorClass = emailLogin ? DeepalConnectionError : DeepalAPIError;
+      const ErrorClass = codeLogin ? DeepalConnectionError : DeepalAPIError;
       throw new ErrorClass(`Invalid JSON response (HTTP ${response.status})`, { statusCode: response.status });
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      const ErrorClass = emailLogin ? DeepalConnectionError : DeepalAPIError;
+      const ErrorClass = codeLogin ? DeepalConnectionError : DeepalAPIError;
       throw new ErrorClass('Unexpected Deepal response', { statusCode: response.status });
     }
 
@@ -275,7 +276,7 @@ class DeepalClient {
     if (!response.ok) {
       throw new DeepalAPIError(`API error: HTTP ${response.status}`, { code: payload.code, statusCode: response.status });
     }
-    if (path === this.paths.loginByEmailCode && !payload.data?.token) {
+    if ((path === this.paths.loginByEmailCode || path === this.paths.loginBySmsCode) && !payload.data?.token) {
       throw new DeepalIncompleteLoginError('Login response did not contain an access token.', {
         code: payload.code, statusCode: response.status,
       });

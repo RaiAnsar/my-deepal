@@ -1,20 +1,28 @@
 import DeepalKit
 import SwiftUI
 
-/// Email, then the code the car maker's service mails to it.
+/// Request and verify a code using one registered contact.
 struct SignInView: View {
     @Bindable var model: CarModel
     var onboarding = false
     @State private var preview = false
     @State private var hasEarlierRecords = false
     @State private var confirmRemoval = false
-    private var ready: Bool { !country.isEmpty && email.contains("@") && !working }
+    @State private var usePhone = false
+    @State private var phone = ""
+    private var destination: String {
+        (usePhone ? phone : email).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var ready: Bool {
+        let valid = usePhone ? destination.filter(\.isNumber).count >= 6 : destination.contains("@")
+        return !country.isEmpty && valid && !working
+    }
     private var primaryAction: String {
         if codeSent { return "Sign in" }
-        return ConfigStore.isCommunity ? "Allow & send code" : "Send email code"
+        return ConfigStore.isCommunity ? "Allow & send code" : (usePhone ? "Send SMS code" : "Send email code")
     }
     private static let accessNotice = "My Deepal reads car reports, delivers alerts and sends controls you request."
-    private static let storageNotice = "Acefina runs My Deepal and stores your Changan session, reports, settings and notification tokens for up to 30 days after sign-in. Sign out to delete them."
+    private static let storageNotice = "Acefina runs My Deepal and stores your Changan session, reports, settings and notification tokens for up to 30 days after sign-in. Sign out to delete them. When enabled, sign-in and usage statistics use coded identifiers and stay for up to 90 days after collection, including after sign-out."
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var code = ""
@@ -35,7 +43,7 @@ struct SignInView: View {
     @State private var errorText: String?
     @FocusState private var focus: Field?
 
-    private enum Field { case email, code }
+    private enum Field { case contact, code }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
@@ -130,7 +138,7 @@ struct SignInView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Label("My Deepal", systemImage: "bolt.fill")
                         .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
-                    Text(codeSent ? "Check your email" : "Sign in")
+                    Text(codeSent ? (usePhone ? "Check your texts" : "Check your email") : "Sign in")
                         .font(.largeTitle.bold()).foregroundStyle(Color.primary).accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
@@ -139,23 +147,41 @@ struct SignInView: View {
                 }
             }
             if codeSent {
-                Text("Enter the latest code sent to **\(email.trimmingCharacters(in: .whitespaces))**.")
+                Text("Enter the latest code sent to **\(destination)**.")
             } else {
-                Text("Use the email and country registered with Changan.")
+                Text("Use the email or phone number linked to your car in the official app.")
             }
         }.font(.subheadline).foregroundStyle(Theme.muted)
     }
 
     @ViewBuilder private var details: some View {
+        Picker("Sign in with", selection: $usePhone) {
+            Text("Email").tag(false)
+            Text("Phone").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .disabled(working)
+        .onChange(of: usePhone) { _, _ in
+            errorText = nil
+            code = ""
+            focus = .contact
+        }
         VStack(alignment: .leading, spacing: 8) {
-            Text("Email address").font(.subheadline.weight(.semibold))
-            TextField("name@example.com", text: $email)
-                .accessibilityLabel("Email address")
-                .keyboardType(.emailAddress).textContentType(.emailAddress)
+            Text(usePhone ? "Phone number" : "Email address").font(.subheadline.weight(.semibold))
+            TextField(usePhone ? (country == "PK" ? "+92 300 1234567" : "Registered number") : "name@example.com",
+                      text: usePhone ? $phone : $email)
+                .accessibilityLabel(usePhone ? "Phone number" : "Email address")
+                .keyboardType(usePhone ? .phonePad : .emailAddress)
+                .textContentType(usePhone ? .telephoneNumber : .emailAddress)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .focused($focus, equals: .email).disabled(working)
+                .focused($focus, equals: .contact).disabled(working)
                 .submitLabel(.done).onSubmit { focus = nil }
-                .entryField(focused: focus == .email)
+                .entryField(focused: focus == .contact)
+                .id(usePhone)
+            if usePhone {
+                Text("Enter a local number or include the country code with +. Changan will send a text message.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
         }
         VStack(spacing: 0) {
             if paired {
@@ -248,9 +274,9 @@ struct SignInView: View {
 
     private var verification: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Email code").font(.subheadline.weight(.semibold))
+            Text(usePhone ? "SMS code" : "Email code").font(.subheadline.weight(.semibold))
             TextField("4–8 digits", text: $code)
-                .accessibilityLabel("Email code")
+                .accessibilityLabel(usePhone ? "SMS code" : "Email code")
                 .keyboardType(.numberPad).textContentType(.oneTimeCode)
                 .focused($focus, equals: .code).disabled(working)
                 .font(.title2.monospacedDigit().weight(.medium))
@@ -293,7 +319,7 @@ struct SignInView: View {
                     challenge = nil
                     code = ""
                     errorText = nil
-                    focus = .email
+                    focus = .contact
                 }.disabled(working).frame(minHeight: 44)
             }
         }
@@ -330,6 +356,7 @@ struct SignInView: View {
 
     private func sendCode() async {
         guard ready, !AppEnvironment.isFixtureMode else { return }
+        focus = nil
         if !paired && Self.latin.contains(country) && gateway != "release_znm" {
             errorText = "Choose Latin America for this registered country."
             return
@@ -342,7 +369,7 @@ struct SignInView: View {
             guard let original = model.state?.region ?? (ConfigStore.isCommunity ? chosen : nil) else {
                 throw APIError.service(message: "Update your Worker before signing in with a region.")
             }
-            challenge = try await model.requestLoginCode(email: email.trimmingCharacters(in: .whitespaces),
+            challenge = try await model.requestLoginCode(contact: usePhone ? .phone(destination) : .email(destination),
                                                          region: paired ? original : chosen)
             code = ""
             focus = .code
@@ -353,6 +380,7 @@ struct SignInView: View {
 
     private func verify() async {
         guard codeReady, !AppEnvironment.isFixtureMode, let challenge else { return }
+        focus = nil
         working = true
         errorText = nil
         defer { working = false }
@@ -383,15 +411,26 @@ private extension View {
 
 private struct SampleCar: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+    @State private var showSettings = false
     @State private var model = CarModel()
     @State private var section = 0
 
     var body: some View {
         TabView(selection: $section) {
-            Tab("Car", systemImage: "car.side.fill", value: 0) {
-                MainView(model: model) { section = 1 }
+            Tab(theme == .studio ? "Home" : "Car", systemImage: "car.side.fill", value: 0) {
+                MainView(model: model, showSettings: $showSettings) { section = 1 }
+            }
+            if theme == .studio {
+                Tab("Controls", systemImage: "slider.horizontal.3", value: 2) {
+                    MainView(model: model, showSettings: $showSettings, controlsOnly: true) { section = 1 }
+                }
             }
             Tab("Energy", systemImage: "bolt.fill", value: 1) { EnergyView(model: model) }
+        }
+        .modifier(DashboardSession(model: model, showSettings: $showSettings, carVisible: section == 0 || section == 2))
+        .onChange(of: theme) { _, value in
+            if value != .studio && section == 2 { section = 0 }
         }
         .safeAreaInset(edge: .top) {
             HStack {

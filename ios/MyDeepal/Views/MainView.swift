@@ -12,10 +12,11 @@ struct Confirmation: Identifiable {
 
 struct MainView: View {
     @Bindable var model: CarModel
+    @Binding var showSettings: Bool
+    var controlsOnly = false
     let openEnergy: () -> Void
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showSettings = false
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+    @State private var controlPage = "Vehicle"
     @State private var showCharging = false
     @State private var showSignIn = false
     @State private var confirmation: Confirmation?
@@ -24,15 +25,15 @@ struct MainView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 12) { content }
+                    VStack(spacing: theme.spacing) { content }
                         .padding(.horizontal, 16)
                         .padding(.top, 2)
                         .padding(.bottom, 28)
                 }
-                .background(Theme.ground.ignoresSafeArea())
+                .background(DashboardBackground().ignoresSafeArea())
                 .refreshable { await model.load() }
                 .onChange(of: model.focusAlerts) { _, focus in
-                    guard focus else { return }
+                    guard focus, !controlsOnly else { return }
                     withAnimation { proxy.scrollTo("alerts", anchor: .top) }
                     model.focusAlerts = false
                 }
@@ -40,6 +41,9 @@ struct MainView: View {
                 // Screenshots: -fixtureScroll <section id> scrolls to a section after the first load.
                 .task {
                     let args = ProcessInfo.processInfo.arguments
+                    if controlsOnly, AppEnvironment.isFixtureMode, let page = args.firstIndex(of: "-fixturePage"), page + 1 < args.count {
+                        controlPage = args[page + 1]
+                    }
                     if let s = args.firstIndex(of: "-fixtureSheet"), s + 1 < args.count {
                         try? await Task.sleep(for: .seconds(1))
                         if AppEnvironment.isFixtureMode, args[s + 1] == "control" { model.controlAction = .unlock }
@@ -52,9 +56,15 @@ struct MainView: View {
                 #endif
             }
             .navigationDestination(isPresented: $showCharging) { ChargingView(model: model) }
-            .navigationTitle(model.vehicleName)
+            .navigationTitle(controlsOnly ? "Controls" : model.vehicleName)
+            .navigationSubtitle(controlsOnly ? model.vehicleName : "")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { ThemePicker().pickerStyle(.inline) } label: {
+                        Label("Theme", systemImage: "paintpalette")
+                    }
+                }
                 if model.state?.hasReading == true {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -78,20 +88,6 @@ struct MainView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let toast = model.toast {
-                ToastView(toast: toast)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    .id(toast.id)
-            }
-        }
-        .animation(.smooth(duration: 0.28), value: model.toast)
-        .sensoryFeedback(trigger: model.toast) { _, new in
-            guard let new else { return nil }
-            return new.isError ? .error : .success
-        }
-        .sheet(item: $model.controlAction) { action in ControlSheet(model: model, action: action).appAppearance() }
-        .sheet(isPresented: $showSettings) { SettingsView(model: model).appAppearance() }
         .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         .confirmationDialog(
             confirmation?.title ?? "",
@@ -102,15 +98,6 @@ struct MainView: View {
             Button(c.actionTitle) { Task { await model.run(c.command, key: c.key) } }
         } message: { c in
             Text(c.message)
-        }
-        .alert("Control PIN needed", isPresented: model.isSample ? .constant(false) : $model.pinPrompt) {
-            Button("Open Settings") { showSettings = true }
-            Button("Not now", role: .cancel) {}
-        } message: {
-            Text("Lock, windows and trunk need your 6-digit car PIN. Save it once in Settings.")
-        }
-        .task(id: scenePhase) {
-            if scenePhase == .active { await model.pollWhileVisible() }
         }
         .appAppearance()
     }
@@ -135,14 +122,16 @@ struct MainView: View {
             }
             if state.hasReading {
                 StatusLine(state: state, openEnergy: openEnergy)
-                VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: confirm).id("tires")
-                WarningsCard(state: state)
-                ActionsRow(model: model, state: state, confirm: confirm).id("actions")
-                if state.supports(.climate) || state.climateTimer?.status == "scheduled" {
-                    ClimateCard(model: model, state: state).id("climate")
+                if !controlsOnly {
+                    VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, confirm: confirm).id("tires")
+                    WarningsCard(state: state)
                 }
-                SeatsCard(model: model, state: state).id("comfort")
-                AlertsCard(model: model).id("alerts")
+                if theme != .studio || controlsOnly {
+                    controls(state)
+                }
+                if !controlsOnly {
+                    AlertsCard(model: model).id("alerts")
+                }
             } else {
                 neverRead(state)
             }
@@ -167,6 +156,33 @@ struct MainView: View {
             Text("Add the service address and app token to start reading the car.")
         } actions: {
             Button("Open Settings") { showSettings = true }.buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder private func controls(_ state: ServiceState) -> some View {
+        let climate = state.supports(.climate) || state.climateTimer?.status == "scheduled"
+        let seats = state.supports(.seatHeatDriver)
+            || state.supports(.seatVentDriver)
+            || state.supports(.seatHeatPassenger)
+            || state.supports(.seatVentPassenger)
+            || state.supports(.steeringHeat)
+        let pages = ["Vehicle"] + (climate ? ["Climate"] : []) + (seats ? ["Seats"] : [])
+        let active = pages.contains(controlPage) ? controlPage : "Vehicle"
+        if controlsOnly {
+            StudioTabs(options: pages, selection: $controlPage) { $0 }
+            if active == "Vehicle" {
+                VehicleArtwork(openings: state.openings).frame(maxHeight: 195)
+                WarningsCard(state: state)
+            }
+        }
+        if !controlsOnly || active == "Vehicle" {
+            ActionsRow(model: model, state: state, confirm: confirm).id("actions")
+        }
+        if climate && (!controlsOnly || active == "Climate") {
+            ClimateCard(model: model, state: state).id("climate")
+        }
+        if seats && (!controlsOnly || active == "Seats") {
+            SeatsCard(model: model, state: state).id("comfort")
         }
     }
 
@@ -218,7 +234,7 @@ struct MainView: View {
             .foregroundStyle(Theme.warn)
             Text(state.session == .expired
                  ? "The car session ended, usually because the maker's app signed in. Signing in here again will sign that app out."
-                 : "Sign in with the car account's email to start reading the car.")
+                 : "Sign in with the car account’s email or mobile number to start reading the car.")
             .font(.subheadline)
             Button("Sign in") { showSignIn = true }.buttonStyle(.borderedProminent)
         }
@@ -235,5 +251,41 @@ struct MainView: View {
             Image(systemName: symbol).foregroundStyle(Theme.warn)
         }
         .card(padding: 15, borderTint: Theme.warn)
+    }
+}
+
+/// Exactly one poller and secure command presenter per dashboard, including previews.
+struct DashboardSession: ViewModifier {
+    @Bindable var model: CarModel
+    @Binding var showSettings: Bool
+    let carVisible: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let toast = model.toast {
+                    ToastView(toast: toast)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                        .id(toast.id)
+                }
+            }
+            .animation(.smooth(duration: 0.28), value: model.toast)
+            .sensoryFeedback(trigger: model.toast) { _, new in
+                guard let new else { return nil }
+                return new.isError ? .error : .success
+            }
+            .sheet(isPresented: $showSettings) { SettingsView(model: model).appAppearance() }
+            .sheet(item: $model.controlAction) { action in ControlSheet(model: model, action: action).appAppearance() }
+            .alert("Control PIN needed", isPresented: model.isSample ? .constant(false) : $model.pinPrompt) {
+                Button("Open Settings") { showSettings = true }
+                Button("Not now", role: .cancel) {}
+            } message: {
+                Text("Lock, windows and trunk need your 6-digit car PIN. Save it once in Settings.")
+            }
+            .task(id: scenePhase == .active && carVisible) {
+                if scenePhase == .active && carVisible { await model.pollWhileVisible() }
+            }
     }
 }

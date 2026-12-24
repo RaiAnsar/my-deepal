@@ -357,6 +357,13 @@ extension EnergyTests {
         #expect(!String(decoding: encoded, as: UTF8.self).contains("fuelDrives"))
     }
 
+    @Test func unexplainedSmallGaugeRiseIsNotZeroLitres() throws {
+        let energy = log([report(0, 100, 80, 40), report(60, 102, 79, 42, on: true),
+                          report(120, 105, 78, 42)])
+        let visit = try #require(energy.visits.first)
+        #expect(visit.fuelPoints == nil)
+    }
+
     @Test func intermediateChangesInvalidateFlatEndpoints() throws {
         let begin = report(0, 100, 80)
         let end = report(240, 105, 75)

@@ -40,6 +40,27 @@ const energyLog = (() => {
     }
     return stops;
   }
+  // Use only distinct vehicle reports. Missing endpoints are unknown, even
+  // when a partial trip contains a refill or an engine-on report.
+  function gaugeUse(rows,start,recovered=false) {
+    const first=fuel(rows[0]), last=fuel(rows.at(-1));
+    const samples=[], steps=[];
+    for (const row of rows) {
+      const level=fuel(row), previous=samples.at(-1);
+      if (level==null || (previous && row.driveReportedAt<=previous.driveReportedAt)) continue;
+      if (previous && level<fuel(previous)) {
+        steps.push({from:Math.max(start,previous.t),to:Math.max(start,row.t),delta:fuel(previous)-level});
+      }
+      samples.push(row);
+    }
+    if (first==null || last==null || samples.length<2 || samples.at(-1)!==rows.at(-1)
+        || (recovered && (rows.some(connected) || first<last))) return null;
+    const added=refuels(rows).reduce((sum,r)=>sum+r.after-r.before,0);
+    const points=first-last+added;
+    if (points<0 || (!points && rows.some(r=>r.engineRunning===true))) return null;
+    return {points,steps};
+  }
+
   function evidence(rows, complete) {
     if (refuels(rows).length) return 'Possible refuel';
     if (rows.some(r=>r.engineRunning===true)) return 'Engine reported on';
@@ -83,6 +104,7 @@ const energyLog = (() => {
       const samples = parked && (moved || first.t-parked.t<=600) ? [parked,...group] : group;
       record({kind,id:'s'+first.t,from:first.t,to:last.t,initial,final,distance,steps,
         measured:group.length>1 || initial!==first.percent,partial:partial || (!parked && !stationary),
+        gauge:drive ? gaugeUse(samples,first.t) : null,
         fuel:drive ? evidence(samples,!partial && (moved||stationary) && distance>0 && initial>final) : null});
     }
     for (const r of rows) {
@@ -102,6 +124,7 @@ const energyLog = (() => {
           prev = null;
           if (gap) record({kind:'drive',id:['g',a.t,r.t,km(a),km(r)].join('/'),gap:true,from:a.t,to:r.t,
             distance:km(r)-km(a),initial:a.percent,final:r.percent,measured:a.percent>r.percent,
+            gauge:gaugeUse([a,r],a.t,true),
             fuel:evidence([a,r],a.percent>r.percent && !connected(a) && !connected(r))});
         }
       }
@@ -123,23 +146,37 @@ const energyLog = (() => {
   }
   // A gap belongs to its arrival day. Split ordinary visits across midnight
   // by time spent in each measured change, preserving the net energy.
-  function period(v,start,end,capacity) {
+  function period(v,start,end,capacity,petrol=false) {
     if (v.gap || v.from===v.to) {
       if (v.to<start || v.to>=end) return undefined;
     } else if (v.to<=start || v.from>=end) return undefined;
-    if (!v.measured) return null;
+    if (petrol) {
+      if (v.kind!=='drive') return null;
+      if (v.mode==='ev') return 0;
+      if (!v.gauge || (v.mode==='fuel' && !v.gauge.points)) return null;
+    } else if (!v.measured) return null;
+    const {points,steps}=petrol?v.gauge:v;
     let fraction = 1;
-    if (!v.gap && v.points>0 && (v.from<start || v.to>end)) {
+    if (!v.gap && points>0 && (v.from<start || v.to>end)) {
       let part=0,total=0;
-      for (const {from,to,delta} of v.steps) {
+      for (const {from,to,delta} of steps) {
         total += delta;
         part += delta*(from===to ? Number(from>=start && from<end) :
           Math.max(0,Math.min(to,end)-Math.max(from,start))/(to-from));
       }
       fraction = total ? part/total : 0;
     }
-    return v.points*capacity*fraction/100;
+    return points*capacity*fraction/100;
   }
-  return {merge,visits,refuels,period};
+  function recentEvents(events) {
+    const unique = new Map();
+    for (const event of events) {
+      const {t,id,title,body,urgent}=event;
+      unique.set(JSON.stringify([t,id,title,body,!!urgent]),event);
+    }
+    return [...unique.values()].sort((a,b)=>b.t-a.t);
+  }
+
+  return {recentEvents,merge,visits,refuels,period};
 })();
 if (typeof module !== 'undefined') module.exports = energyLog;

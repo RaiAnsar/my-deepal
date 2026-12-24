@@ -34,3 +34,29 @@ test('fuel rises at one stop combine, old reports and rollbacks do not create en
   assert.equal(log.merge(rows,[],181*86400).length,0);
   assert.equal(log.period(log.visits([row(10,2,90,true)])[0],0,100,28),null);
 });
+
+test('mixed drives split petrol and battery separately and exclude refills from consumption',()=>{
+  const rows=[row(100,10,80,false,34),row(200,21,75,true,14),row(300,21,75,true,67),row(400,40,73,false,57)];
+  const [v]=log.visits(rows);
+  assert.equal(log.period(v,0,500,28),1.96);
+  assert.equal(log.period(v,0,500,40,true),12);
+  assert.equal(log.period(v,0,300,40,true),8);
+  assert.equal(log.period(v,300,500,40,true),4);
+  // The refill may first be observed after the vehicle moves.
+  const [moving]=log.visits(rows.map((r,i)=>i===2?{...r,odometerKm:24}:r));
+  assert.equal(log.period(moving,0,500,40,true),12);
+  const [rise]=log.visits([rows[0],row(200,21,75,true,36),row(300,30,73,false,36)]);
+  assert.equal(log.period(rise,0,500,40,true),null);
+  const [manual]=log.visits(rows,{[v.id]:'ev'});
+  assert.equal(log.period(manual,0,500,40,true),0);
+  const [stale]=log.visits([...rows.slice(0,3),{...rows[3],driveReportedAt:200}]);
+  assert.equal(log.period(stale,0,500,40,true),null);
+  const [gap]=log.visits([rows[0],row(9000,80,73,false,67)]);
+  assert.equal(log.period(gap,0,9999,40,true),null);
+});
+
+test('alerts keep distinct occurrences in newest-first order',()=>{
+  const a={id:'fuel',title:'Fuel at 15%',t:100,body:'136 km'};
+  const b={...a,t:101}, c={...a,body:'134 km'};
+  assert.deepEqual(log.recentEvents([a,b,{...a},c,b]),[b,a,c]);
+});

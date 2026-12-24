@@ -41,7 +41,7 @@ function detail(error) {
 // crosses into the temporary support object. Never fail a login on telemetry.
 export async function signInFailure(env, stage, region, reason, error, otp) {
   const result = {error:reason};
-  if (env.LOGIN_DIAGNOSTICS !== 'on') return result;
+  if (env.LOGIN_DIAGNOSTICS !== 'on' && env.LOGIN_ANALYTICS !== 'on') return result;
   try {
     const {country,environment} = loginRegion(region,null,env);
     const status = error?.statusCode;
@@ -49,10 +49,13 @@ export async function signInFailure(env, stage, region, reason, error, otp) {
       stage, country, environment, reason, detail:detail(error),
       httpStatus:Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
       changanCode:vendorCode(error?.code,otp),
-      minuteUTC:new Date().toISOString().slice(0,16) + 'Z',
     };
-    const ref = reference();
-    if (await slot(env,ref).saveSignInFailure(record)) result.reference = ref;
+    if (env.LOGIN_ANALYTICS === 'on') result.analytics = record;
+    if (env.LOGIN_DIAGNOSTICS === 'on') {
+      const ref = reference();
+      const minuteUTC = new Date().toISOString().slice(0,16) + 'Z';
+      if (await slot(env,ref).saveSignInFailure({...record,minuteUTC})) result.reference = ref;
+    }
   } catch { /* No record, no reference. Never log the exception or retry sign-in. */ }
   return result;
 }

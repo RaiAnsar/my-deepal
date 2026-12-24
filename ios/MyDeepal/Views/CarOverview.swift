@@ -3,6 +3,7 @@ import SwiftUI
 
 /// One continuous vehicle surface. Tire alarms take priority over the preferred camera angle.
 struct VehicleHero: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Bindable var model: CarModel
     let state: ServiceState
     let settings: ServiceSettings?
@@ -22,14 +23,14 @@ struct VehicleHero: View {
     }
 
     private var tiresVisible: Bool { showTires || tireAlarm }
-    private var stacked: Bool { size >= .xxLarge }
+    private var stacked: Bool { theme == .milky || size >= .xxLarge }
 
     var body: some View {
         VStack(spacing: 10) {
             VStack(spacing: 0) {
                 stage
                     .background {
-                        LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(colorScheme == .dark ? 0.13 : 0.09)],
+                        LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     }
                 Button(action: openEnergy) {
@@ -79,11 +80,11 @@ struct VehicleHero: View {
     private var stage: some View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: theme == .milky ? .center : .leading, spacing: 6) {
                 if let range = state.totalRangeKm ?? state.battery?.rangeKm {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(range.rounded().formatted(.number.precision(.fractionLength(0))))
-                            .font(.system(size: rangeSize, weight: .semibold, design: .rounded))
+                            .font(.system(size: rangeSize * (theme == .milky ? 1.22 : 1), weight: .semibold, design: theme == .studio ? .default : .rounded))
                             .tracking(-1.3)
                             .monospacedDigit()
                         Text("km").font(.headline).foregroundStyle(Theme.muted)
@@ -122,9 +123,9 @@ struct VehicleHero: View {
                     .foregroundStyle(Color.accentColor)
                 }
             }
-            .padding(.leading, 18)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, theme == .milky ? 0 : 18)
+            .padding(.vertical, theme == .compact ? 5 : 12)
+            .frame(maxWidth: .infinity, alignment: theme == .milky ? .center : .leading)
             .frame(width: stacked ? nil : (tiresVisible ? 154 : 134), alignment: .leading)
 
             if tiresVisible {
@@ -188,47 +189,11 @@ struct CarStagePanel: View {
     let confirm: (Confirmation) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    private let carLength: CGFloat = 160
-    private let carBeam: CGFloat = 76
-
     private var locked: Bool? { state.locked }
 
     var body: some View {
-        ZStack {
-            Image("CarTop")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: carLength, height: carBeam)
-                .rotationEffect(.degrees(90))
-                .frame(width: carBeam, height: carLength)
-                .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
-                    radius: colorScheme == .dark ? 12 : 8,
-                    y: 4
-                )
-                .accessibilityHidden(true)
-
-            lockBadge
-                .offset(y: 10)
-
-            if let t = state.tires {
-                VStack {
-                    HStack(alignment: .top, spacing: 0) {
-                        TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
-                        Spacer(minLength: 0)
-                        TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
-                    }
-                    Spacer(minLength: 0)
-                    HStack(alignment: .bottom, spacing: 0) {
-                        TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
-                        Spacer(minLength: 0)
-                        TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: carLength + 10)
+        TireDiagram(state: state, minBar: minBar)
+            .overlay { lockBadge.offset(y: 10) }
     }
 
     private var lockBadge: some View {
@@ -270,6 +235,50 @@ struct CarStagePanel: View {
         .disabled(busy || locked == nil || !state.supports(.lock))
         .accessibilityLabel(locked == true ? "Locked" : (unlocked ? "Unlocked" : "Lock state unknown"))
         .accessibilityHint(unlocked ? "Locks the car" : "Unlocks the car")
+    }
+}
+
+struct TireDiagram: View {
+    let state: ServiceState
+    let minBar: Double?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let carLength: CGFloat = 160
+    private let carBeam: CGFloat = 76
+
+    var body: some View {
+        ZStack {
+            Image("CarTop")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: carLength, height: carBeam)
+                .rotationEffect(.degrees(90))
+                .frame(width: carBeam, height: carLength)
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.16),
+                    radius: colorScheme == .dark ? 12 : 8,
+                    y: 4
+                )
+                .accessibilityHidden(true)
+
+            if let t = state.tires {
+                VStack {
+                    HStack(alignment: .top, spacing: 0) {
+                        TireCorner(name: "Front left", tire: t.frontLeft, minBar: minBar, alignment: .leading)
+                        Spacer(minLength: 0)
+                        TireCorner(name: "Front right", tire: t.frontRight, minBar: minBar, alignment: .trailing)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TireCorner(name: "Rear left", tire: t.rearLeft, minBar: minBar, alignment: .leading)
+                        Spacer(minLength: 0)
+                        TireCorner(name: "Rear right", tire: t.rearRight, minBar: minBar, alignment: .trailing)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: carLength + 10)
     }
 }
 

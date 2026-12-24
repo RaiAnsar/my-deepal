@@ -169,8 +169,13 @@ public struct DriveFuel: Equatable, Sendable {
            samples.last?.fuel == last,
            !recovered || (rows.allSatisfy({ !$0.connected }) && first >= last) {
             let added = refills.reduce(0) { $0 + $1.after - $1.before }
-            let net = max(0, first - last + added)
-            points = net == 0 && rows.contains(where: { $0.engineRunning == true }) ? nil : Double(net)
+            // An unexplained rise cannot establish zero consumption.
+            let net = first - last + added
+            if net < 0 || (net == 0 && rows.contains(where: { $0.engineRunning == true })) {
+                points = nil
+            } else {
+                points = Double(net)
+            }
         } else {
             points = nil
         }
