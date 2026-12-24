@@ -21,7 +21,8 @@ final class EnergyModel {
         #if DEBUG
         if AppEnvironment.isFixtureMode {
             if !ProcessInfo.processInfo.arguments.contains("unpriced") {
-                log.rate = ElectricityRate(capacity: 27.28, price: 48.5, currency: "PKR")
+                log.rate = ElectricityRate(capacity: 27.28, price: 48.5, currency: "PKR",
+                                           tankCapacity: 44.9, fuelPrice: 301)
             }
             return
         }

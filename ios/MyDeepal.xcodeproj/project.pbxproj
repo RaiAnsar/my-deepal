@@ -8,12 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		00086F1591FFF63C5C289FE6 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E537237AC49B06B61CD9A6C7 /* SwiftUI.framework */; };
+		01396A1F602FA4A92DD11A86 /* ControlKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8DCBE009741C9BC6A656079 /* ControlKey.swift */; };
 		03CF0F8DEB122E34B3212972 /* CarIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6C4D91453E40FF8516F74C /* CarIntents.swift */; };
 		07BD5618C68953F86B444385 /* BatteryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2370038AD82EB9C433F6D155 /* BatteryWidget.swift */; };
 		09B124A1DD072745536974C4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97A49608CA4C74DE5D071B17 /* Assets.xcassets */; };
 		0AD7515474F335F8524CAE84 /* CarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4445A5F4C5F15DDFE082952 /* CarModel.swift */; };
 		0AD7EB95E40669DD047C9E78 /* EnergyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F4AD8CF2D990417513B6A75 /* EnergyView.swift */; };
 		1645A25094591D9FBEDA19EB /* MyDeepalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 450F9ADE40F149BD66762032 /* MyDeepalApp.swift */; };
+		20F5EE404F32DD082FB82E6E /* ControlSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D6E8C48BF3023C001E10C9 /* ControlSheet.swift */; };
 		247FC3CAF24DA7E136C7DB39 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDDEE296A3E1C5500F9E6261 /* SettingsView.swift */; };
 		34FDE5E799C4167CE0B0D875 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 623309E8D4427B1D16005F54 /* RootView.swift */; };
 		3DE8CFDB3567B8064380FD72 /* state.json in Resources */ = {isa = PBXBuildFile; fileRef = 401500C20F838096314CE368 /* state.json */; };
@@ -109,6 +111,7 @@
 		9221D97EFB02F93186523671 /* AppServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppServices.swift; sourceTree = "<group>"; };
 		97A49608CA4C74DE5D071B17 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9F4AD8CF2D990417513B6A75 /* EnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnergyView.swift; sourceTree = "<group>"; };
+		A5D6E8C48BF3023C001E10C9 /* ControlSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlSheet.swift; sourceTree = "<group>"; };
 		A720D995A2E233CB47337670 /* DiagnosticsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsModel.swift; sourceTree = "<group>"; };
 		A849447DF84DD2EBD0506626 /* FixtureLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureLink.swift; sourceTree = "<group>"; };
 		A908C12E32569487FA22EA95 /* ElectricitySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElectricitySettings.swift; sourceTree = "<group>"; };
@@ -128,6 +131,7 @@
 		E2FD57DCB5A8A519C3FC0C15 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E537237AC49B06B61CD9A6C7 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		E76B97983F91CF5DFD8B7DA7 /* TroubleCodes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = TroubleCodes.json; sourceTree = "<group>"; };
+		E8DCBE009741C9BC6A656079 /* ControlKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlKey.swift; sourceTree = "<group>"; };
 		E994C2CF360788AC05A77734 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -159,6 +163,7 @@
 				3056FE974CECA08A7BA0ADDC /* AppEnvironment.swift */,
 				9221D97EFB02F93186523671 /* AppServices.swift */,
 				D4445A5F4C5F15DDFE082952 /* CarModel.swift */,
+				E8DCBE009741C9BC6A656079 /* ControlKey.swift */,
 				A720D995A2E233CB47337670 /* DiagnosticsModel.swift */,
 				563F1ECB8EC2D4B2DA71DBE7 /* EnergyModel.swift */,
 				8CB572EB3A0EFEB3A19772D6 /* FixtureAPI.swift */,
@@ -268,6 +273,7 @@
 				E299255BB8E673289BBE3A87 /* ChargingView.swift */,
 				55A982A4575BD87D8D02ECB0 /* ClimateCard.swift */,
 				12E867453100488214DECA72 /* Components.swift */,
+				A5D6E8C48BF3023C001E10C9 /* ControlSheet.swift */,
 				DCD11220AAEA5CA8C914F6A2 /* DiagnosticsView.swift */,
 				A908C12E32569487FA22EA95 /* ElectricitySettings.swift */,
 				51A2A6CB81B7FAE6AFEC6FFE /* EnergyBlock.swift */,
@@ -434,6 +440,8 @@
 				4A9A500BB25437BECE6E834D /* ChargingView.swift in Sources */,
 				DF58807E2C078DA310D60807 /* ClimateCard.swift in Sources */,
 				FEAC22B2B2EC27AC1277E518 /* Components.swift in Sources */,
+				01396A1F602FA4A92DD11A86 /* ControlKey.swift in Sources */,
+				20F5EE404F32DD082FB82E6E /* ControlSheet.swift in Sources */,
 				44269BC50CAF746DECF8D67F /* DiagnosticsModel.swift in Sources */,
 				E3A21C1E4490D7F22A68259E /* DiagnosticsView.swift in Sources */,
 				5687E6662446E43C5FDC5784 /* ElectricitySettings.swift in Sources */,
@@ -524,7 +532,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 17;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -648,7 +656,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 17;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

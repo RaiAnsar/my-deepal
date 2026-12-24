@@ -16,6 +16,7 @@ const {
   DeepalConnectionError,
   DeepalAPIError,
   DeepalAuthError,
+  DeepalIncompleteLoginError,
   DeepalSessionInvalidated,
   DeepalRateLimitError,
   DeepalCommandAuthError,
@@ -229,18 +230,29 @@ class DeepalClient {
       void response.body?.cancel().catch(() => {});
       throw new DeepalConnectionError('Unexpected redirect from Deepal. Check the car before repeating a command.', { statusCode: response.status });
     }
-    if (response.status === 429) throw new DeepalRateLimitError('Deepal rate limit: HTTP 429.', { statusCode: 429 });
-    if (response.status === 401 || response.status === 403) {
-      throw new DeepalAuthError(`Authentication failed with HTTP ${response.status}.`, { statusCode: response.status });
+    const codeLogin = path === this.paths.sendEmailCode || path === this.paths.loginByEmailCode ||
+      path === this.paths.sendSmsCode || path === this.paths.loginBySmsCode;
+    if ([401,403,429].includes(response.status)) {
+      // Keep the HTTP classification even when the gateway sends HTML or
+      // malformed JSON. Never include the response body in these exceptions.
+      const opts = { statusCode: response.status };
+      if (codeLogin || path === this.paths.vehicles) {
+        const payload = await response.json().catch(() => null);
+        opts.code = payload?.code;
+      }
+      if (response.status === 429) throw new DeepalRateLimitError('Deepal rate limit: HTTP 429.', opts);
+      throw new DeepalAuthError(`Authentication failed with HTTP ${response.status}.`, opts);
     }
     let payload;
     try {
       payload = await response.json();
     } catch (err) {
-      throw new DeepalAPIError(`Invalid JSON response (HTTP ${response.status})`, { statusCode: response.status });
+      const ErrorClass = codeLogin ? DeepalConnectionError : DeepalAPIError;
+      throw new ErrorClass(`Invalid JSON response (HTTP ${response.status})`, { statusCode: response.status });
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new DeepalAPIError('Unexpected Deepal response', { statusCode: response.status });
+      const ErrorClass = codeLogin ? DeepalConnectionError : DeepalAPIError;
+      throw new ErrorClass('Unexpected Deepal response', { statusCode: response.status });
     }
 
     if (payload.success === false) {
@@ -263,6 +275,11 @@ class DeepalClient {
     }
     if (!response.ok) {
       throw new DeepalAPIError(`API error: HTTP ${response.status}`, { code: payload.code, statusCode: response.status });
+    }
+    if ((path === this.paths.loginByEmailCode || path === this.paths.loginBySmsCode) && !payload.data?.token) {
+      throw new DeepalIncompleteLoginError('Login response did not contain an access token.', {
+        code: payload.code, statusCode: response.status,
+      });
     }
     return payload.data;
   }
@@ -605,15 +622,20 @@ class DeepalClient {
 
   async _checkControlCode() {
     if (!this.controlPin) throw new DeepalCommandNotReady('The remote-control PIN is not set in the device settings.');
+    this.rcToken = await this.exchangeControlCode(encryptRequestValue(this.controlPin));
+    return this.rcToken;
+  }
+
+  // Hosted authorization never populates the shared client's PIN or token cache.
+  async exchangeControlCode(safeCode) {
     const status = await this._authed(this.paths.securityCodeStatus, {});
     const remaining = status && status.retryQuantity != null ? Number(status.retryQuantity) : null;
     if (remaining !== null && Number.isFinite(remaining) && remaining <= 0) {
       throw new DeepalRateLimitError('No PIN attempts left; wait for the lockout or reset the PIN in the My Changan app.');
     }
-    const data = await this._authed(this.paths.checkControlCode, { safeCode: encryptRequestValue(this.controlPin) });
+    const data = await this._authed(this.paths.checkControlCode, { safeCode });
     if (!data || !data.rcToken) throw new DeepalCommandAuthError('PIN check did not return an rcToken.');
-    this.rcToken = String(data.rcToken);
-    return this.rcToken;
+    return String(data.rcToken);
   }
 
   /** Verify a PIN without sending a command (used when the user saves it). */
@@ -640,10 +662,10 @@ class DeepalClient {
     return result;
   }
 
-  async _signedCommandNow(path, vehicleId, payload, { serialType = '1', requireRcToken = false } = {}) {
+  async _signedCommandNow(path, vehicleId, payload, { serialType = '1', requireRcToken = false, rcToken, beforeSend } = {}) {
     if (!this.privateKeyPem) throw new DeepalCommandNotReady('Command-signing key missing; log in again.');
     let reusedRcToken = false;
-    if (requireRcToken) {
+    if (requireRcToken && !rcToken) {
       if (this.rcToken) reusedRcToken = true;
       else await this._checkControlCode();
     }
@@ -658,12 +680,16 @@ class DeepalClient {
     }
 
     const signed = { ...payload, seriralNo: serialNo, vehicleId };
-    if (requireRcToken) signed.rcToken = this.rcToken;
+    if (requireRcToken) signed.rcToken = rcToken || this.rcToken;
     signed.sign = signPayload(signed, this.privateKeyPem);
 
     let data;
     try {
-      data = await this._authed(path, signed);
+      if (beforeSend) {
+        // The serial request already refreshed auth. Never replay a timed start.
+        await beforeSend();
+        data = await this._request(path, signed, { auth:true });
+      } else data = await this._authed(path, signed);
     } catch (err) {
       // A cached rcToken expires (about weekly); the server only says so by
       // rejecting a command that reused it. Exchange the PIN again and retry once.
@@ -681,27 +707,27 @@ class DeepalClient {
     return String(data.commandId);
   }
 
-  setAirConditioner(vehicleId, enabled, targetTempC, runTimeMin = 30) {
+  setAirConditioner(vehicleId, enabled, targetTempC, runTimeMin = 30, beforeSend) {
     return this._signedCommand(this.paths.airConditioner, vehicleId, {
       command: 'air',
       enabled: Boolean(enabled),
       runTime: runTimeMin,
       targetTemp: Math.round(targetTempC * 10),
       windMode: 1,
-    });
+    }, { beforeSend });
   }
 
   /** locked=true locks, false unlocks. Needs the PIN. */
-  setLocked(vehicleId, locked) {
-    return this._signedCommand(this.paths.doors, vehicleId, { command: 'lock', open: !locked }, { requireRcToken: true });
+  setLocked(vehicleId, locked, authorization) {
+    return this._signedCommand(this.paths.doors, vehicleId, { command: 'lock', open: !locked }, { requireRcToken: true, ...authorization });
   }
 
-  setWindows(vehicleId, open) {
-    return this._signedCommand(this.paths.windows, vehicleId, { command: 'window', open: Boolean(open), openType: 10 }, { requireRcToken: true });
+  setWindows(vehicleId, open, authorization) {
+    return this._signedCommand(this.paths.windows, vehicleId, { command: 'window', open: Boolean(open), openType: 10 }, { requireRcToken: true, ...authorization });
   }
 
-  setTrunk(vehicleId, open) {
-    return this._signedCommand(this.paths.trunk, vehicleId, { command: 'trunk', open: Boolean(open) }, { requireRcToken: true });
+  setTrunk(vehicleId, open, authorization) {
+    return this._signedCommand(this.paths.trunk, vehicleId, { command: 'trunk', open: Boolean(open) }, { requireRcToken: true, ...authorization });
   }
 
   /**

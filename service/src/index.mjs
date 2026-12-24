@@ -1,9 +1,12 @@
 // Separate hosted and private API routes. Only the private API uses the original app token.
 
 import { community } from './hosted.mjs';
+import { lookupSignInFailure } from './signin-support.mjs';
 import { Car } from './car.mjs';
+import { Analytics } from './analytics-store.mjs';
+import { analyticsDays, analyticsEnabled, analyticsStore } from './analytics.mjs';
 
-export { Car };
+export { Car, Analytics };
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
@@ -20,19 +23,47 @@ const carOf = env => env.CAR.get(env.CAR.idFromName('main'), env.LOCATION_HINT ?
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(carOf(env).watchdog());
+    if (env.ANALYTICS_STORE) {
+      ctx.waitUntil(analyticsStore(env).prune().catch(() => console.warn('community_analytics_prune_failed')));
+    }
   },
 
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const route = `${request.method} ${url.pathname}`;
     if (route === 'GET /v1/health') return json({ ok: true });
     if (url.pathname.startsWith('/community/v1/')) {
       if (env.HOSTED_BETA !== 'on') return json({error:'unavailable'},503);
-      try { return await community(request,env); }
+      try { return await community(request,env,ctx); }
       catch { return json({error:'unavailable'},503); }
     }
     if (!env.APP_TOKEN) return json({ error: 'not_configured' }, 503);
     if (!(await authorized(request, env))) return json({ error: 'unauthorized' }, 401);
+
+    if (route === 'GET /v1/analytics') {
+      if (env.HOSTED_BETA !== 'on' || !analyticsEnabled(env) || request.headers.has('origin')) {
+        return json({error:'not_found'},404);
+      }
+      const days = Number(url.searchParams.get('days') ?? 7);
+      if (!analyticsDays.has(days)) return json({error:'invalid_request'},400);
+      try { return json(await analyticsStore(env).report(days)); }
+      catch { return json({error:'unavailable'},503); }
+    }
+
+    if (route === 'POST /v1/support/sign-in') {
+      if (env.HOSTED_BETA !== 'on' || env.LOGIN_DIAGNOSTICS !== 'on' || request.headers.has('origin')) {
+        return json({error:'not_found'},404);
+      }
+      if (!request.headers.get('content-type')?.startsWith('application/json') ||
+          !/^\d{1,3}$/.test(request.headers.get('content-length') || '')) return json({error:'invalid_request'},400);
+      const body = await request.json().catch(() => null);
+      try {
+        const record = await lookupSignInFailure(env,body?.reference);
+        return record ? json(record) : json({error:'not_found'},404);
+      } catch {
+        return json({error:'unavailable'},503);
+      }
+    }
 
     const car = carOf(env);
     const body = request.method === 'GET' ? {} : await request.json().catch(() => ({}));
@@ -50,7 +81,7 @@ export default {
         case 'PUT /v1/settings': return json(await car.putSettings(body));
         case 'PUT /v1/pin': return json(await car.setPin(body.pin));
         case 'PUT /v1/session': return json(await car.importSession(body));
-        case 'POST /v1/login/request': return json(await car.loginRequest(String(body.email || '').trim(), body.region));
+        case 'POST /v1/login/request': return json(await car.loginRequest({email:body.email, phone:body.phone}, body.region));
         case 'POST /v1/login/verify': return json(await car.loginVerify(body.code, body.challenge));
         default: return json({ error: 'not_found' }, 404);
       }

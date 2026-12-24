@@ -3,10 +3,24 @@ import Testing
 @testable import DeepalKit
 
 @Suite struct CommandTests {
+    @Test func climateTimerDecodesWithOldAndNewWorkers() throws {
+        let decoder = JSONDecoder()
+        let idle = try decoder.decode(ServiceState.ClimateTimer.self, from: Data(#"{"status":"idle"}"#.utf8))
+        #expect(idle.id == nil)
+        let scheduled = try decoder.decode(ServiceState.ClimateTimer.self, from: Data(
+            #"{"status":"scheduled","id":"demo","startAt":1800000000,"minutes":15,"tempC":28}"#.utf8))
+        #expect(scheduled == .init(status: "scheduled", id: "demo", startAt: 1800000000, tempC: 28, minutes: 15))
+        let legacy = try decoder.decode(ServiceState.self, from: Data(#"{"session":"ok"}"#.utf8))
+        #expect(legacy.climateTimer == nil)
+    }
+
     @Test func encodesEveryCommandType() throws {
         let cases: [(Command, NSDictionary)] = [
             (.climate(on: true, tempC: 26), ["type": "climate", "on": true, "tempC": 26]),
             (.climate(on: false, tempC: nil), ["type": "climate", "on": false]),
+            (.scheduleClimate(startAt: 1800000000, tempC: 28, minutes: 15),
+             ["type": "climateTimer", "enabled": true, "confirmed": true, "startAt": 1800000000, "tempC": 28, "minutes": 15]),
+            (.cancelClimateTimer(id: "fixture"), ["type": "climateTimer", "enabled": false, "id": "fixture"]),
             (.lock(locked: true), ["type": "lock", "locked": true]),
             (.windows(open: true), ["type": "windows", "open": true]),
             (.trunk(open: false), ["type": "trunk", "open": false]),
@@ -94,5 +108,92 @@ import Testing
         #expect(refused.summary(for: .steeringHeat(on: true)) == "This car has no steering wheel heating.")
         #expect(CommandResponse(ok: false, error: .unsupported).summary(for: .steeringHeat(on: true)) == "This car does not have that.")
         #expect(try encodedObject(CommandRequest(.chargeLimit(percent: 20)))["percent"] as? Int == 50)
+    }
+}
+
+@Suite struct ProtectedActionTests {
+    @Test func missingReadingsCannotImplyClosedWindows() throws {
+        func state(_ flags: String) throws -> ServiceState {
+            try JSONDecoder().decode(ServiceState.self, from: Data(#"{"openings":{"windows":{\#(flags)}}}"#.utf8))
+        }
+        #expect(try state("").windowsOpen == nil)
+        #expect(try state(#""frontLeft":false"#).windowsOpen == nil)
+        #expect(try state(#""frontRight":true"#).windowsOpen == true)
+        #expect(try state(#""frontLeft":false,"frontRight":false,"rearLeft":false,"rearRight":false"#).windowsOpen == false)
+    }
+
+    @Test func onlySixDirectionsCanBeAuthorized() throws {
+        let actions = ProtectedAction.allCases.compactMap(\.command)
+        #expect(actions.count == 6)
+        for action in actions { #expect(action.protectedAction?.command == action) }
+        #expect(Command.horn.protectedAction == nil)
+        #expect(Command.refresh.protectedAction == nil)
+        #expect(String(decoding: ProtectedAction.unlock.input(challenge: "nonce", publicKey: "key", safeCode: ""), as: UTF8.self)
+                == "mydeepal/control/v1\nnonce\nunlock\nkey\n")
+        let masked = try JSONDecoder().decode(ServiceState.self, from: Data(#"{"capabilities":{"lock":false,"trunk":false,"windows":false},"secureControls":{"lock":true,"trunk":false,"windows":true}}"#.utf8))
+        #expect(masked.supports(.lock) && masked.supports(.windows) && !masked.supports(.trunk))
+    }
+
+    @Test func onlySixASCIIDigitsAndRandomizedCiphertext() throws {
+        for pin in ["01234","0123456"," 12345","٠١٢٣٤٥","xxxxxx"] {
+            #expect(throws: APIError.self) { try ProtectedAction.encrypt(pin) }
+        }
+        let one = try ProtectedAction.encrypt("012345")
+        let two = try ProtectedAction.encrypt("012345")
+        #expect(one != two)
+        #expect(Data(base64Encoded: one)?.count == 256)
+    }
+
+    @Test func hostedCommandsCannotTakeLegacyPaths() async {
+        let client = APIClient(config: .onboarding, session: stubSession())
+        await #expect(throws: APIError.self) { try await client.command(.trunk(open: true)) }
+        await #expect(throws: APIError.notConfigured) { try await client.setPIN("012345") }
+    }
+}
+
+extension CommandTests {
+    @Test func accessObservationsNeedTheMatchingNewReport() throws {
+        let json = #"{"session":"ok","updatedAt":102,"accessReportedAt":101,"locked":true,"openings":{"windowsUncertain":false,"trunk":false,"windows":{"frontLeft":true,"frontRight":true,"rearLeft":true,"rearRight":true}}}"#
+        var state = try JSONDecoder().decode(ServiceState.self, from: Data(json.utf8))
+        for action in ProtectedAction.allCases {
+            state.accessReport = .init(id: "prior", action: action.rawValue, at: 101)
+            #expect(action.observation(in: state, requestId: "new") == nil)
+            state.accessReport = .init(id: "new", action: action.rawValue, at: 100)
+            #expect(action.observation(in: state, requestId: "new") == nil)
+            state.accessReport = .init(id: "new", action: action.rawValue, at: 101)
+            #expect(action.observation(in: state, requestId: nil) == nil)
+            if action == .setup {
+                #expect(action.observation(in: state, requestId: "new") == nil)
+                continue
+            }
+            let expected = [ProtectedAction.openWindows, .lock, .closeTrunk].contains(action)
+            #expect(action.observation(in: state, requestId: "new")?.matches == expected)
+            var opposite = state
+            opposite.locked = false
+            opposite.openings?.trunk = true
+            opposite.openings?.windows = .init(frontLeft: false, frontRight: false, rearLeft: false, rearRight: false)
+            #expect(action.observation(in: opposite, requestId: "new")?.matches == !expected)
+            opposite.session = .expired
+            #expect(action.observation(in: opposite, requestId: "new") == nil)
+        }
+    }
+
+    @Test func conflictingAndPartialWindowsNeverConfirm() throws {
+        let json = #"{"session":"ok","secureControls":{"windows":true},"updatedAt":101,"accessReportedAt":101,"accessReport":{"id":"new","action":"openWindows","at":101},"openings":{"windows":{"frontLeft":true,"frontRight":true,"rearLeft":true,"rearRight":true}}}"#
+        var state = try JSONDecoder().decode(ServiceState.self, from: Data(json.utf8))
+        let open = ProtectedAction.openWindows
+        #expect(state.windowsOpen == nil)
+        #expect(state.openItems.isEmpty)
+        #expect(open.observation(in: state, requestId: "new") == nil)
+        state.openings?.windowsUncertain = true
+        #expect(open.observation(in: state, requestId: "new") == nil)
+        state.openings?.windowsUncertain = false
+        state.openings?.windows?.rearRight = nil
+        #expect(open.observation(in: state, requestId: "new") == nil)
+        state.openings?.windows?.rearRight = false
+        #expect(open.observation(in: state, requestId: "new")?.matches == false)
+        #expect(ProtectedAction.closeWindows.observation(in: state, requestId: "new") == nil)
+        state.accessReport = .init(id: "new", action: "closeWindows", at: 101)
+        #expect(ProtectedAction.closeWindows.observation(in: state, requestId: "new")?.matches == false)
     }
 }
