@@ -875,3 +875,153 @@ test('an unexpected owner RPC failure retains the known email and the same publi
   assert.equal(events[1].country,'PK');
   assert.equal(events[1].account,'');
 });
+
+test('a locally started Live Activity receives updates and retries failed delivery', async () => {
+  const store = new Store();
+  const target = { token: 'existing' };
+  store.put('activityToken', target);
+  const messages = [];
+  const car = {
+    store, env: { APNS_KEY: 'test', APNS_KEY_ID: 'test', APNS_TEAM_ID: 'test', APNS_TOPIC: 'test' }, diagnostic() {},
+    async push(device, message) {
+      assert.equal(device.token, target.token);
+      messages.push(message.payload.aps);
+      return { ok: messages.length > 1 };
+    },
+  };
+  const state = { updatedAt: 1000, battery: { charging: true, percent: 45 } };
+  const poll = now => Car.prototype.updateActivity.call(car, state, {}, {}, now);
+  await poll(1000);
+  assert.equal(store.get('activity'), undefined);
+  await poll(1120);
+  await poll(1240);
+  assert.deepEqual(messages.map(m => m.event), ['update', 'update']);
+  assert.deepEqual(store.get('activityToken'), target);
+  assert.equal(store.get('activity').phase, 'charging');
+});
+
+test('a push start waits for registration and retries a transient failure', async () => {
+  const store = new Store();
+  let calls = 0;
+  const car = {
+    store, env: { APNS_KEY: 'test', APNS_KEY_ID: 'test', APNS_TEAM_ID: 'test', APNS_TOPIC: 'test' }, diagnostic() {},
+    async push() { return { ok: ++calls === 2 }; },
+  };
+  const state = { updatedAt: 1000, battery: { charging: true, percent: 45 } };
+  const poll = now => Car.prototype.updateActivity.call(car, state, {}, {}, now);
+  await poll(1000);
+  assert.equal(store.get('activity'), undefined);
+  store.put('devices', { phone: { liveActivityStartToken: 'start' } });
+  await poll(1120);
+  assert.equal(store.get('activity'), undefined);
+  await poll(1240);
+  await poll(1360);
+  assert.equal(calls, 2);
+  assert.equal(store.get('activity').phase, 'charging');
+});
+
+async function chargingPhones(...tokens) {
+  const store = new Store();
+  const events = [];
+  const car = {
+    store, env: { APNS_KEY: 'test', APNS_KEY_ID: 'test', APNS_TEAM_ID: 'test', APNS_TOPIC: 'test' }, diagnostic() {},
+    async push(device, message) {
+      events.push([device.token, message.payload.aps.event]);
+      return { ok: true };
+    },
+  };
+  for (const token of tokens) {
+    await Car.prototype.registerDevice.call(car, { token, liveActivityStartToken: 'start-' + token });
+  }
+  const poll = (updatedAt, charging) => Car.prototype.updateActivity.call(car,
+    { updatedAt, battery: { charging, plugged: charging, percent: 45 } }, {}, {}, updatedAt);
+  const register = (deviceToken, token) => Car.prototype.setLiveActivity.call(car, { deviceToken, token });
+  return { store, events, poll, register, car };
+}
+
+test('unplugging before token registration still delivers the end when the token arrives', async () => {
+  const phone = 'a'.repeat(64);
+  const token = 'b'.repeat(64);
+  const { events, store, poll, register } = await chargingPhones(phone);
+  await poll(1000, true);
+  await poll(1120, false);
+  await poll(1240, false);
+  await register(phone, token);
+  await poll(1360, false);
+  assert.deepEqual(events, [['start-' + phone, 'start'], [token, 'end']]);
+  assert.equal(store.get('activityToken'), undefined);
+  assert.equal(store.get('activity'), undefined);
+});
+
+test('an undelivered end cannot block another charge or linger indefinitely', async () => {
+  const { events, store, poll } = await chargingPhones('a'.repeat(64));
+  await poll(1000, true);
+  await poll(1120, false);
+  await poll(1240, true);
+  assert.deepEqual(events.map(e => e[1]), ['start', 'start']);
+  await poll(1360, false);
+  await poll(3160, false);
+  assert.equal(store.get('activity'), undefined);
+});
+
+test('self-hosted phones start and update independently', async () => {
+  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  const one = 'c'.repeat(64), two = 'd'.repeat(64);
+  const { events, register, poll } = await chargingPhones(first, second);
+  await register(second, two);
+  await poll(1000, true);
+  await register(first, one);
+  await poll(1900, true);
+  await poll(2020, false);
+  assert.deepEqual(events, [['start-' + first, 'start'], [two, 'update'],
+    [one, 'update'], [two, 'update'], [one, 'end'], [two, 'end']]);
+});
+
+test('retiring one device keeps another phone’s activity token attached', async () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64), update = 'e'.repeat(64);
+  const { store, register, poll, events } = await chargingPhones(a, b);
+  await register(b, update);
+  const phones = store.get('devices');
+  delete phones[a];
+  store.put('devices', phones);
+  await poll(1000, true);
+  assert.deepEqual(events, [[update, 'update']]);
+});
+
+test('a phone cannot replace another activity while waiting for device registration', async () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64), update = 'c'.repeat(64);
+  const { register, store } = await chargingPhones(a, b);
+  await register(a, update);
+  assert.equal((await register(undefined, 'd'.repeat(64))).error, 'unknown_device');
+  assert.equal(store.get('activityToken').token, update);
+});
+
+test('a dismissed activity stays closed until the next charge', async () => {
+  const a = 'a'.repeat(64);
+  const { register, car, poll, events } = await chargingPhones(a);
+  await poll(1000, true);
+  await register(a, 'b'.repeat(64));
+  const push = car.push;
+  car.push = async () => ({ ok: false, gone: true });
+  await poll(1900, true);
+  car.push = push;
+  await poll(2000, true);
+  assert.equal(events.length, 1);
+  await poll(2100, false);
+  await poll(2200, true);
+  assert.equal(events.length, 2);
+});
+
+test('a replacement phone starts its own activity after APNs retires the original', async () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const { car, poll, events } = await chargingPhones(a);
+  await poll(1000, true);
+  const push = car.push;
+  car.push = async () => ({ gone: true });
+  car.append = async () => {};
+  await Car.prototype.notify.call(car, { id: 'test' });
+  car.push = push;
+  await Car.prototype.registerDevice.call(car, { token: b, liveActivityStartToken: 'second' });
+  await poll(1200, true);
+  assert.deepEqual(events, [['start-' + a, 'start'], ['second', 'start']]);
+});

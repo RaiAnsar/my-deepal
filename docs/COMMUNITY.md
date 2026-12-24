@@ -16,6 +16,12 @@ Android beta 5 and later check for newer signed APK releases on startup and offe
 
 On iPhone, [TestFlight](https://testflight.apple.com/join/qzq5k8CU) handles updates and can notify and automatically update testers when a new build is available. Open My Deepal's TestFlight page to enable automatic updates. The next native beta also links to TestFlight from sign-in and Settings.
 
+## App icon and charging updates
+
+Choose **Settings → Appearance → App icon** on iPhone or **Change app icon** beside the update check on Android. Choose **Touring** for the car illustration or **Original** to switch back.
+
+The native iPhone battery widget requests a saved report about every 15 minutes while charging and every 30 minutes otherwise. iOS schedules the actual refresh. The charging Live Activity uses Apple push updates independently. Both use the vehicle report time and mark old readings after 30 minutes. Background reads use the saved state endpoint and leave the car asleep.
+
 <p align="center">
   <img src="screenshots/android.png" alt="Android sample dashboard" width="220" />
   <img src="screenshots/region.png" alt="iPhone gateway and sales country selection" width="220" />
@@ -62,7 +68,7 @@ For operators, `HOSTED_CONTROLS` defaults to `off`. Set it to `on` only for an a
 
 See [privacy and support](https://acefina.com/apps/my-deepal#privacy). Acefina runs the shared service on Cloudflare. It processes the email address or phone number and one-time code for sign-in with Changan, retains the session, linked car details, reports, events, settings and notification registrations, and relays requested commands. An uncompleted code request expires in ten minutes. Each sign-in lasts up to 30 days. Sign out to remove hosted data sooner. This leaves the official Changan account in place.
 
-Android and Safari use a secure, HTTP-only session cookie. The local energy log, EV decisions and tariff return when the same account and car sign back in on this device. Signing out, deleting earlier data on the sign-in screen or connecting another car removes the previous log. Other devices cannot recover local decisions. On Android, choose **Car → Recent alerts → Widget & background alerts** and enable updates before adding the widget. Android schedules checks of saved reports every 15 minutes or longer and may defer them. Enable notifications to receive a reminder to read new alerts. Sign-in changes turn off background access.
+Android and Safari use a secure, HTTP-only session cookie. The local energy log, EV decisions and tariff return when the same account and car sign back in on this device. Signing out, deleting earlier data on the sign-in screen or connecting another car removes the previous log. Other devices cannot recover local decisions. On Android, choose **Car → Recent alerts → Widget & background alerts** and enable updates before adding the widget. Android schedules checks of saved reports every 15 minutes or longer and may defer them. Enable notifications for new alerts and a quiet charging progress notification. Supported Android 16 phones may also show a Live Update chip. Charging notifications expire 30 minutes after the last vehicle report. Sign-in changes turn off background access.
 
 In **Energy**, compare days and weeks, enter your battery capacity and tariff, and review recovered drives. "Likely EV" needs consistent fuel readings and a falling battery. Tap a drive to mark **EV only** or **Fuel used**. Net charge changes can miss intervening stops, fuel use or charging. No measurement means an unknown cost. The Android diagnostics screen reads available values once while open. Some adapters or vehicles provide no usable S05 pack reply. Cell extrema and the experimental health field cannot establish individual cell health.
 

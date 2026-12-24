@@ -6,6 +6,7 @@ import android.app.job.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
+import android.util.Log;
 import android.webkit.CookieManager;
 import android.widget.Toast;
 import java.io.*;
@@ -20,8 +21,9 @@ import org.json.*;
 /** Opt-in reads of cached reports only. Only a hash of the current web grant
  * is stored here. A rotated or expired grant cannot update an earlier widget. */
 public final class ReportJob extends JobService {
+    private static final int CHARGING=2203;
     private static final int PERIODIC=2201,ONCE=2202;
-    private static final String CHANNEL="car-reports",ORIGIN=MainActivity.HOSTED;
+    private static final String CHANNEL="car-reports",ORIGIN=DashboardActivity.HOSTED;
     private final Set<JobParameters> running=new HashSet<>();
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("reports",MODE_PRIVATE);}
     static String cookie(){
@@ -47,32 +49,72 @@ public final class ReportJob extends JobService {
         String binding=view(cookie());
         if(binding.isEmpty()) {Toast.makeText(a,"Sign in again to enable updates.",Toast.LENGTH_LONG).show();return;}
         new AlertDialog.Builder(a).setTitle("Widget and alerts")
-            .setMessage("Read saved reports in the background and show battery and range on your home screen. Android decides when to check, typically every 15 minutes or longer. Alerts can be delayed. This never wakes the car.")
+            .setMessage("Read saved battery reports for the widget. Allow notifications for vehicle alerts and ongoing charging progress. Android decides when to check, typically every 15 minutes or longer. Alerts can be delayed. This never wakes the car.")
             .setNeutralButton("Cancel",null)
             .setNegativeButton("Turn off",(d,i)->disable(a))
             .setPositiveButton("Enable",(d,i)->{
                 if(!binding.equals(view(cookie())))return;
-                prefs(a).edit().putString("binding",binding).putLong("last",System.currentTimeMillis()/1000).apply();
-                if(Build.VERSION.SDK_INT>=33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-                    a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},14);
-                refreshIfEnabled(a);
+                if(!binding.equals(prefs(a).getString("binding",null))) {
+                    disable(a);
+                    prefs(a).edit().putString("binding",binding).putLong("last",System.currentTimeMillis()/1000).apply();
+                }
+                if(!schedule(a)) {
+                    disable(a);
+                    Toast.makeText(a,"Android blocked background updates. Check the app’s battery settings and try again.",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if(Build.VERSION.SDK_INT>=33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
+                    try {
+                        a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},14);
+                    } catch (RuntimeException unavailable) {
+                        Toast.makeText(a,"Allow notifications in Settings for charging progress.",Toast.LENGTH_LONG).show();
+                    }
+                }
             }).show();
     }
     static void disable(Context c) {
         prefs(c).edit().clear().apply();
-        JobScheduler jobs=c.getSystemService(JobScheduler.class);
-        jobs.cancel(PERIODIC);jobs.cancel(ONCE);
-        c.getSystemService(NotificationManager.class).cancel(PERIODIC);
+        try {
+            JobScheduler jobs=c.getSystemService(JobScheduler.class);
+            jobs.cancel(PERIODIC);
+            jobs.cancel(ONCE);
+        } catch (RuntimeException unavailable) {
+            // Revoking local access above also blocks jobs the scheduler couldn't cancel.
+            Log.w("MyDeepal","Could not cancel the report schedule");
+        }
+        try {
+            NotificationManager manager=c.getSystemService(NotificationManager.class);
+            manager.cancel(PERIODIC);
+            manager.cancel(CHARGING);
+        } catch (RuntimeException unavailable) {
+            Log.w("MyDeepal","Could not clear report notifications");
+        }
         CarWidget.show(c,"My Deepal","Open the app to enable updates");
     }
     static void refreshIfEnabled(Context c) {
         if(!current(c,view(cookie()))) {disable(c);return;}
-        JobScheduler jobs=c.getSystemService(JobScheduler.class);
-        ComponentName name=new ComponentName(c,ReportJob.class);
-        JobInfo pending=jobs.getPendingJob(PERIODIC);
-        if(pending==null || !pending.isPersisted()) jobs.schedule(new JobInfo.Builder(PERIODIC,name)
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(15*60*1000L).build());
-        jobs.schedule(new JobInfo.Builder(ONCE,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+        schedule(c);
+    }
+    private static boolean schedule(Context c) {
+        try {
+            JobScheduler jobs=c.getSystemService(JobScheduler.class);
+            ComponentName name=new ComponentName(c,ReportJob.class);
+            JobInfo pending=jobs.getPendingJob(PERIODIC);
+            if(pending==null || !pending.isPersisted()) {
+                JobInfo repeat=new JobInfo.Builder(PERIODIC,name)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(15*60*1000L).build();
+                if(jobs.schedule(repeat)!=JobScheduler.RESULT_SUCCESS) return false;
+            }
+            if(jobs.getPendingJob(ONCE)==null) {
+                JobInfo once=new JobInfo.Builder(ONCE,name).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build();
+                return jobs.schedule(once)==JobScheduler.RESULT_SUCCESS;
+            }
+            return true;
+        } catch (RuntimeException unavailable) {
+            // Some Android builds reject background scheduling even with the manifest permissions.
+            Log.w("MyDeepal","Report schedule unavailable");
+            return false;
+        }
     }
     private static String read(String path,String cookie,String binding) throws IOException {
         HttpsURLConnection url=(HttpsURLConnection)new URL(ORIGIN+"/community/v1/"+path).openConnection();
@@ -89,6 +131,45 @@ public final class ReportJob extends JobService {
             }
         } finally {url.disconnect();}
     }
+    private static long newestAlert(String secret,String binding) {
+        try {
+            JSONArray alerts=new JSONArray(read("events",secret,binding));
+            return alerts.length()==0?0:alerts.getJSONObject(0).getLong("t");
+        } catch(IOException | JSONException unavailable) {
+            // A vehicle report is still useful if the separate events feed is down.
+            return 0;
+        }
+    }
+
+    private void publishReport(NotificationManager manager,long report,long poll,boolean charging,int percent,String value) {
+        SharedPreferences saved=prefs(this);
+        long now=System.currentTimeMillis()/1000;
+        if(report>now+ChargingReport.CLOCK_SKEW_SECONDS || !ChargingReport.accepts(report,poll,saved.getLong("report",0),saved.getLong("poll",0))) return;
+        saved.edit().putLong("report",report).putLong("poll",poll).apply();
+        long remaining=ChargingReport.remainingMillis(charging,percent,report,now);
+        String stamp=report>0?DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(report*1000)):"";
+        String when=report>0?"Last report · "+stamp:"No report yet";
+        CarWidget.show(this,value,remaining>0?"Charging as of "+stamp:when);
+        if(remaining==0 || !manager.areNotificationsEnabled()) {
+            manager.cancel(CHARGING);
+            return;
+        }
+        String channel="charging-progress";
+        manager.createNotificationChannel(new NotificationChannel(channel,"Charging progress",NotificationManager.IMPORTANCE_LOW));
+        Notification.Builder builder=new Notification.Builder(this,channel)
+            .setSmallIcon(R.drawable.icon).setContentIntent(CarWidget.open(this))
+            .setContentTitle("Charging · "+percent+"%").setContentText(when)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_PROGRESS)
+            .setWhen(report*1000).setShowWhen(true).setProgress(100,percent,false)
+            .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining);
+        if(Build.VERSION.SDK_INT>=36 && manager.canPostPromotedNotifications()) {
+            // Android 16 also reads this extra before the public builder setter in 36.1.
+            builder.getExtras().putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING,true);
+            builder.setShortCriticalText(percent+"%");
+        }
+        manager.notify(CHARGING,builder.build());
+    }
+
     @Override public boolean onStartJob(JobParameters p) {
         String secret=cookie(),binding=view(secret);
         if(!current(this,binding)) {disable(this);return false;}
@@ -102,23 +183,28 @@ public final class ReportJob extends JobService {
                 int percent=b.optInt("percent",-1),km=b.optInt("rangeKm",-1);
                 String value=(percent>=0 && percent<=100?percent+"%":"—")+"  ·  "+(km>=0?km+" km electric":"—");
                 long time=state.optLong("updatedAt",0);
-                String when=time>0?"Last report · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(time*1000)):"No report yet";
-                JSONArray alerts=new JSONArray(read("events",secret,binding));
-                long newest=alerts.length()==0?0:alerts.getJSONObject(0).getLong("t");
+                long poll=state.optLong("polledAt",time);
+                boolean charging=b.optBoolean("charging",false) && b.optBoolean("plugged",true);
+                long newest=newestAlert(secret,binding);
                 ui.post(()->{
                     if(!running.remove(p))return;
-                    if(current(this,binding)) {
-                        CarWidget.show(this,value,when);
-                        NotificationManager manager=getSystemService(NotificationManager.class);
-                        if(newest>prefs(this).getLong("last",Long.MAX_VALUE) && manager.areNotificationsEnabled()){
-                            manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Vehicle alerts",NotificationManager.IMPORTANCE_DEFAULT));
-                            manager.notify(PERIODIC,new Notification.Builder(this,CHANNEL)
-                                .setSmallIcon(R.drawable.icon).setContentIntent(CarWidget.open(this)).setAutoCancel(true)
-                                .setContentTitle("New vehicle alert").setContentText("Open My Deepal to review recent alerts.").build());
-                            prefs(this).edit().putLong("last",newest).apply();
+                    try {
+                        if(current(this,binding)) {
+                            NotificationManager manager=getSystemService(NotificationManager.class);
+                            publishReport(manager,time,poll,charging,percent,value);
+                            if(newest>prefs(this).getLong("last",Long.MAX_VALUE) && manager.areNotificationsEnabled()){
+                                manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Vehicle alerts",NotificationManager.IMPORTANCE_DEFAULT));
+                                manager.notify(PERIODIC,new Notification.Builder(this,CHANNEL)
+                                    .setSmallIcon(R.drawable.icon).setContentIntent(CarWidget.open(this)).setAutoCancel(true)
+                                    .setContentTitle("New vehicle alert").setContentText("Open My Deepal to review recent alerts.").build());
+                                prefs(this).edit().putLong("last",newest).apply();
+                            }
                         }
+                    } catch (RuntimeException unavailable) {
+                        Log.w("MyDeepal","Report notification unavailable");
+                    } finally {
+                        jobFinished(p,false);
                     }
-                    jobFinished(p,false);
                 });
             } catch(Exception e) {
                 ui.post(()->{

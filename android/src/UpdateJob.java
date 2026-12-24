@@ -33,7 +33,7 @@ public final class UpdateJob extends JobService {
                 running = null;
                 if (release != null && AppUpdates.notificationsEnabled(this) &&
                         release.build > AppUpdates.prefs(this).getLong("notified", 0)) {
-                    Intent open = new Intent(this, MainActivity.class).setAction(AppUpdates.ACTION_CHECK)
+                    Intent open = new Intent(this, DashboardActivity.class).setAction(AppUpdates.ACTION_CHECK)
                             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     PendingIntent tap = PendingIntent.getActivity(this, AppUpdates.NOTIFICATION, open,
                             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

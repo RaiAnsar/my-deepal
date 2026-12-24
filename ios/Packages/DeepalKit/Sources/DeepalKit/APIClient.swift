@@ -90,6 +90,27 @@ public struct APIClient: Sendable {
         try await send("GET", "v1/state")
     }
 
+    /// Reads the Worker's saved report only. Verify the account/car scope before display.
+    func widgetState() async throws -> ServiceState {
+        let report: WidgetResponse = try await send("GET", "v1/state", timeout: 8)
+        if config.baseURL == ServiceConfig.communityURL {
+            guard let scope = config.localScope, report.localScope == scope else { throw APIError.unauthorized }
+        }
+        return report.state
+    }
+
+    private struct WidgetResponse: Decodable {
+        let state: ServiceState
+        let localScope: String?
+
+        init(from decoder: Decoder) throws {
+            state = try ServiceState(from: decoder)
+            localScope = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .localScope)
+        }
+
+        enum CodingKeys: CodingKey { case localScope }
+    }
+
     /// Returns the service's answer. A refusal that still carries {ok:false,...} comes back as a response, not a throw.
     public func command(_ command: Command, waitSeconds: Int? = nil) async throws -> CommandResponse {
         if config.baseURL == ServiceConfig.communityURL && command.protectedAction != nil {
@@ -106,9 +127,10 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/devices", body: Body(token: token, environment: environment, liveActivityStartToken: liveActivityStartToken), rejectsErrorBody: true)
     }
 
-    public func registerLiveActivity(token: String, environment: String? = nil) async throws {
-        struct Body: Encodable { var token: String; var environment: String? }
-        let _: Ack = try await send("POST", "v1/live-activity", body: Body(token: token, environment: environment), rejectsErrorBody: true)
+    public func registerLiveActivity(token: String, environment: String? = nil, deviceToken: String? = nil) async throws {
+        struct Body: Encodable { var token: String; var environment: String?; var deviceToken: String? }
+        let body = Body(token: token, environment: environment, deviceToken: config.baseURL == ServiceConfig.communityURL ? nil : deviceToken)
+        let _: Ack = try await send("POST", "v1/live-activity", body: body, rejectsErrorBody: true)
     }
 
     public func history() async throws -> [EnergyReading] {

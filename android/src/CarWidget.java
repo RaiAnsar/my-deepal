@@ -10,7 +10,7 @@ public final class CarWidget extends AppWidgetProvider {
         ReportJob.refreshIfEnabled(c);
     }
     static PendingIntent open(Context c) {
-        return PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class)
+        return PendingIntent.getActivity(c,0,new Intent(c,DashboardActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
     }
     static void show(Context c,String value,String updated) {
@@ -19,6 +19,11 @@ public final class CarWidget extends AppWidgetProvider {
         view.setTextViewText(android.R.id.text2,updated);
         view.setOnClickPendingIntent(android.R.id.text1,open(c));
         view.setOnClickPendingIntent(android.R.id.text2,open(c));
-        AppWidgetManager.getInstance(c).updateAppWidget(new ComponentName(c,CarWidget.class),view);
+        try {
+            AppWidgetManager manager=AppWidgetManager.getInstance(c);
+            if (manager != null) manager.updateAppWidget(new ComponentName(c,CarWidget.class),view);
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("MyDeepal","The launcher could not update the widget");
+        }
     }
 }

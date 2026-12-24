@@ -261,7 +261,7 @@ final class VehicleControls {
         JSONObject post(String route,JSONObject body) throws Exception {
             String cookie=ReportJob.cookie();
             if (!active() || !binding.equals(ReportJob.view(cookie))) throw new IllegalStateException();
-            HttpsURLConnection connection=(HttpsURLConnection)new URL(MainActivity.HOSTED+"/community/v1/control/"+route).openConnection();
+            HttpsURLConnection connection=(HttpsURLConnection)new URL(DashboardActivity.HOSTED+"/community/v1/control/"+route).openConnection();
             try {
                 connection.setConnectTimeout(10000);
                 connection.setReadTimeout(85000);

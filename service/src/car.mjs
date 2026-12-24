@@ -282,11 +282,19 @@ export class Car extends DurableObject {
 
   async registerDevice({ token, environment, liveActivityStartToken } = {}) {
     if (typeof token !== 'string' || !/^[0-9a-f]{32,}$/i.test(token)) return { error: 'bad_token' };
-    const devices = this.hosted ? {} : (await this.store.get('devices')) || {};
+    const registered = (await this.store.get('devices')) || {};
+    if (this.hosted && !registered[token] && Object.keys(registered).length) {
+      await clearPhoneActivity(this.store, '');
+    }
+    const devices = this.hosted ? {} : registered;
+    // Preserve each phone's activity keys when APNs retires a different phone.
+    const existing = Object.values(devices);
+    for (const [index, phone] of existing.entries()) phone.secondary ??= index > 0;
     devices[token] = {
       token,
+      secondary: devices[token]?.secondary ?? existing.some(phone => !phone.secondary),
       environment: environment === 'development' ? 'development' : 'production',
-      liveActivityStartToken: liveActivityStartToken || (devices[token] && devices[token].liveActivityStartToken) || null,
+      liveActivityStartToken: liveActivityStartToken || devices[token]?.liveActivityStartToken || null,
       seenAt: seconds(),
     };
     await this.store.put('devices', devices);
@@ -294,42 +302,28 @@ export class Car extends DurableObject {
   }
 
   /** The push token of the charging activity running on the phone. */
-  async setLiveActivity({ token, environment } = {}) {
+  async setLiveActivity({ token, environment, deviceToken } = {}) {
     if (typeof token !== 'string' || !/^[0-9a-f]{32,}$/i.test(token)) return { error: 'bad_token' };
     const devices = Object.values((await this.store.get('devices')) || {});
-    await this.store.put('activityToken', { token, environment: environment || (devices[0] && devices[0].environment) || 'production', at: seconds() });
+    if (!this.hosted && !deviceToken && devices.length > 1) return { error: 'unknown_device' };
+    const index = this.hosted || !deviceToken ? 0 : devices.findIndex(d => d.token === deviceToken);
+    if (index < 0) return { error: 'unknown_device' };
+    const device = devices[index];
+    await this.store.put('activityToken' + activitySuffix(device, index), {
+      token, environment: environment || device?.environment || 'production', at: seconds(),
+    });
     return { ok: true };
   }
 
   /** Keep the Lock Screen charging activity in step with the car. */
   async updateActivity(state, vehicle, settings, now) {
     if (!apnsConfigured(this.env)) return;
-    const step = activityStep(state, (await this.store.get('activity')) || null, settings.fullPercent, now);
-    if (!step.action) return;
-    const content = chargingContent(state, step.phase, now);
-    const message = { pushType: 'liveactivity', topicSuffix: '.push-type.liveactivity', priority: step.action === 'update' && step.phase === 'charging' ? 5 : 10 };
-    const send = (target, payload) => this.push(target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
-
-    if (step.action === 'start') {
-      await this.store.delete('activityToken');
-      const eta = formatDuration(state.battery.minutesToFull);
-      const alert = { title: 'Charging', body: `${content.percent}%${eta ? ` · about ${eta} to full` : ''}` };
-      const payload = activityPayload({ action: 'start', content, vehicleName: vehicle.nickName || vehicle.seriesName, alert }, now);
-      for (const device of Object.values((await this.store.get('devices')) || {})) {
-        if (!device.liveActivityStartToken) continue;
-        const result = await send({ token: device.liveActivityStartToken, environment: device.environment }, payload);
-        if (!result.ok) this.diagnostic('[activity] start', result.status, result.reason);
-      }
-    } else {
-      const target = await this.store.get('activityToken');
-      if (target) {
-        const result = await send(target, activityPayload({ action: step.action, content, dismissAt: step.dismissAt }, now));
-        if (!result.ok) this.diagnostic('[activity]', step.action, result.status, result.reason);
-        if (result.gone || step.action === 'end') await this.store.delete('activityToken');
-      }
+    const devices = Object.values((await this.store.get('devices')) || {});
+    // A foreground activity on one phone must not suppress starts on other phones.
+    if (!devices.length) devices.push(null);
+    for (const [index, device] of devices.entries()) {
+      await updatePhoneActivity(this, device, activitySuffix(device, index), state, vehicle, settings, now);
     }
-    if (step.activity) await this.store.put('activity', step.activity);
-    else await this.store.delete('activity');
   }
 
   async notify(alert) {
@@ -337,10 +331,12 @@ export class Car extends DurableObject {
     if (!apnsConfigured(this.env)) return;
     const devices = (await this.store.get('devices')) || {};
     let changed = false;
-    for (const device of Object.values(devices)) {
+    for (const [index, device] of Object.values(devices).entries()) {
+      device.secondary ??= index > 0;
       try {
         const result = await this.push(device, { payload: alertPayload(alert), collapseId: alert.id });
         if (result.gone) {
+          await clearPhoneActivity(this.store, activitySuffix(device, index));
           delete devices[device.token];
           changed = true;
         } else if (!result.ok) {
@@ -711,4 +707,82 @@ export class Car extends DurableObject {
       return { ok: false, error: 'failed', message: err.message };
     }
   }
+}
+
+// Keep the original keys for hosted accounts and the first self-hosted phone.
+function activitySuffix(device, index) {
+  return (device?.secondary ?? index > 0) ? ':' + device.token : '';
+}
+
+async function clearPhoneActivity(store, suffix) {
+  await store.delete('activityToken' + suffix);
+  await store.delete('activity' + suffix);
+}
+
+async function updatePhoneActivity(car, device, suffix, state, vehicle, settings, now) {
+  const activityKey = 'activity' + suffix;
+  const tokenKey = 'activityToken' + suffix;
+  const target = await car.store.get(tokenKey);
+  let previous = await car.store.get(activityKey);
+  if (previous?.dismissed) {
+    if (target) previous = null;
+    else {
+      if (state.battery?.charging === false && state.updatedAt >= previous.lastReportAt && state.updatedAt <= now + 120) {
+        await car.store.delete(activityKey);
+      }
+      return;
+    }
+  }
+  if (previous?.pendingEndAt && !target && now - previous.pendingEndAt >= 1800) {
+    await car.store.delete(activityKey);
+    previous = null;
+  }
+  // A short foreground charge can finish entirely between two Worker polls.
+  if (!previous && target?.at && state.battery?.charging === false && state.updatedAt >= target.at - 120) {
+    previous = { phase: 'charging', startedAt: target.at, lastReportAt: target.at - 120 };
+  }
+  const step = activityStep(state, previous || null, settings.fullPercent, now);
+  if (!step.action) return;
+  const content = chargingContent(state, step.phase);
+  if (step.action === 'end' && !Number.isFinite(state.battery.percent)) {
+    content.percent = Math.round(previous?.sent?.percent ?? 0);
+  }
+  const message = { pushType: 'liveactivity', topicSuffix: '.push-type.liveactivity', priority: step.action === 'update' && step.phase === 'charging' ? 5 : 10 };
+  const send = (target, payload) => car.push(target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
+
+  // A foreground start can register its update token before the next poll.
+  if (target) {
+    const action = step.action === 'start' ? 'update' : step.action;
+    const result = await send(target, activityPayload({ action, content, dismissAt: step.dismissAt }, now));
+    if (!result.ok) car.diagnostic('[activity]', action, result.status, result.reason);
+    if ((await car.store.get(tokenKey))?.token !== target.token) return;
+    if (result.gone) {
+      await car.store.delete(tokenKey);
+      if (state.battery.charging) {
+        // Respect a dismissal for this charge. A new token can still resume updates.
+        await car.store.put(activityKey, { dismissed: true, lastReportAt: state.updatedAt });
+      } else await car.store.delete(activityKey);
+      return;
+    }
+    if (!result.ok) return;
+    if (action === 'end') await car.store.delete(tokenKey);
+  } else if (step.action === 'start') {
+    const eta = formatDuration(state.battery.minutesToFull);
+    const alert = { title: 'Charging', body: `${content.percent}%${eta ? ` · about ${eta} to full` : ''}` };
+    const payload = activityPayload({ action: 'start', content, vehicleName: vehicle.nickName || vehicle.seriesName, alert }, now);
+    if (!device?.liveActivityStartToken) return;
+    const result = await send({ token: device.liveActivityStartToken, environment: device.environment }, payload);
+    if (!result.ok) {
+      car.diagnostic('[activity] start', result.status, result.reason);
+      return;
+    }
+  } else {
+    // Keep the last delivered state until the phone registers its token.
+    if (step.action === 'end' && !previous.pendingEndAt) {
+      await car.store.put(activityKey, { ...previous, pendingEndAt: now, lastReportAt: state.updatedAt });
+    }
+    return;
+  }
+  if (step.activity) await car.store.put(activityKey, step.activity);
+  else await car.store.delete(activityKey);
 }

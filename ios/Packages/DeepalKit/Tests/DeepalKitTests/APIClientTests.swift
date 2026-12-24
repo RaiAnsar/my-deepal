@@ -8,6 +8,10 @@ import Testing
         let config = ServiceConfig.onboarding
         StubURLProtocol.register(host: config.baseURL.host!) { request in
             recorder.add(request)
+            if request.url?.lastPathComponent == "state" {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"session":"ok","localScope":"owner-car"}"#.utf8))
+            }
             if request.url?.lastPathComponent == "confirm" {
                 return (HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!,
                         Data(#"{"error":"busy"}"#.utf8))
@@ -25,6 +29,16 @@ import Testing
         #expect(first.value(forHTTPHeaderField: "X-My-Deepal-Client") == "ios")
         #expect(!first.httpShouldHandleCookies)
         let active = ServiceConfig(baseURL: config.baseURL, token: result.access)
+        var scoped = active
+        scoped.localScope = result.localScope
+        let widget = try await APIClient(config: scoped, session: stubSession()).widgetState()
+        #expect(widget.session == .ok)
+        #expect(recorder.last?.url?.path == "/community/v1/state")
+        scoped.localScope = "different-car"
+        let other = scoped
+        await #expect(throws: APIError.unauthorized) {
+            try await APIClient(config: other, session: stubSession()).widgetState()
+        }
         let ticket = try JSONDecoder().decode(APIClient.ControlChallenge.self, from: Data(
             #"{"challenge":"test","needsPin":false,"requestId":"correlation"}"#.utf8))
         #expect(ticket.requestId == "correlation")
@@ -183,7 +197,8 @@ import Testing
         #expect(bodyObject(of: try #require(rec.last)) == ["token": "ab12", "environment": "development", "liveActivityStartToken": "cd34"])
         try await client.registerDevice(token: "ab12", environment: "development")
         #expect(bodyObject(of: try #require(rec.last)) == ["token": "ab12", "environment": "development"])
-        try await client.registerLiveActivity(token: "ef56", environment: "development")
+        try await client.registerLiveActivity(token: "ef56", environment: "development", deviceToken: "ab12")
+        #expect(bodyObject(of: try #require(rec.last)) == ["token": "ef56", "environment": "development", "deviceToken": "ab12"])
         #expect(rec.last?.url?.path == "/v1/live-activity")
         let bad = stubClient(body: #"{"error":"bad_token"}"#)
         await #expect(throws: APIError.rejected(code: "bad_token", message: nil)) { try await bad.registerDevice(token: "zz", environment: "development") }

@@ -93,6 +93,7 @@ struct SettingsView: View {
 
                 Section("Appearance") {
                     ThemePicker()
+                    AppIconPicker()
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
                     }
@@ -353,5 +354,53 @@ struct SettingsView: View {
             Text("Overrides the address and token built into the app.")
         }
         .listRowBackground(Theme.surface)
+    }
+}
+
+private struct AppIconPicker: View {
+    @State private var current = UIApplication.shared.alternateIconName
+    @State private var changing = false
+    @State private var failed = false
+
+    var body: some View {
+        if UIApplication.shared.supportsAlternateIcons {
+            Menu {
+                iconOption("Original", name: nil)
+                iconOption("Touring", name: "Touring")
+            } label: {
+                LabeledContent("App icon") {
+                    HStack {
+                        if let preview = UIImage(named: (current ?? "AppIcon") + "60x60") {
+                            Image(uiImage: preview).resizable().frame(width: 32, height: 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        Text(current ?? "Original")
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                }
+            }
+            .disabled(changing)
+            .alert("Couldn’t change the app icon. Try again.", isPresented: $failed) {
+                Button("OK") {}
+            }
+        }
+    }
+
+    private func iconOption(_ title: String, name: String?) -> some View {
+        Button {
+            guard current != name else { return }
+            changing = true
+            Task {
+                defer {
+                    changing = false
+                    current = UIApplication.shared.alternateIconName
+                }
+                do { try await UIApplication.shared.setAlternateIconName(name) }
+                catch { failed = true }
+            }
+        } label: {
+            if current == name { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
     }
 }

@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.util.Collections;
 
 /** Packaged dashboard. Only JSON requests leave the app, to the My Deepal service. */
-public final class MainActivity extends Activity {
+public final class DashboardActivity extends Activity {
     private WebView browser;
     private FrameLayout root;
     private VehicleControls controls;
@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        try { settings.setUserAgentString(settings.getUserAgentString() + " MyDeepalAndroid/" + AppUpdates.installed(this)); }
+        try { settings.setUserAgentString(settings.getUserAgentString() + " MyDeepalAndroid/" + AppUpdates.installed(this) + " MyDeepalIcons/1"); }
         catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
@@ -65,7 +65,12 @@ public final class MainActivity extends Activity {
                 }
                 if (request.isForMainFrame() && request.hasGesture() &&
                         request.getUrl().toString().equals(origin + "/updates")) {
-                    ReportJob.configure(MainActivity.this);
+                    ReportJob.configure(DashboardActivity.this);
+                    return true;
+                }
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect() &&
+                        link.equals(origin + "/app-icon")) {
+                    AppIcon.choose(DashboardActivity.this);
                     return true;
                 }
                 if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect() &&
@@ -75,7 +80,7 @@ public final class MainActivity extends Activity {
                 }
                 if (request.isForMainFrame() && request.hasGesture() &&
                         request.getUrl().toString().equals(origin + "/diagnostics")) {
-                    startActivity(new android.content.Intent(MainActivity.this, DiagnosticsActivity.class));
+                    startActivity(new android.content.Intent(DashboardActivity.this, DiagnosticsActivity.class));
                     return true;
                 }
                 return !request.getUrl().toString().equals(origin + "/");
@@ -86,7 +91,7 @@ public final class MainActivity extends Activity {
                 String path = uri.getEncodedPath();
                 // Invalidate background access as soon as a session could rotate.
                 if (path.equals("/community/v1/logout") || path.equals("/community/v1/login/verify"))
-                    runOnUiThread(() -> { controls.cancel(); ReportJob.disable(MainActivity.this); });
+                    runOnUiThread(() -> { controls.cancel(); ReportJob.disable(DashboardActivity.this); });
                 if (!request.isForMainFrame() &&
                         path.matches("/community/v1/(state|events|history|command|login/request|login/verify|logout)")) return null;
                 String file, type;
@@ -143,6 +148,12 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (appUpdates.isVisible()) handleUpdateIntent(intent);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 14 && results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            ReportJob.refreshIfEnabled(this);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

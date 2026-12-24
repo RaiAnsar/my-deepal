@@ -124,6 +124,7 @@ const dashboard = (() => {
     });
     document.documentElement.classList.toggle("android",navigator.userAgent.includes("MyDeepalAndroid/"));
     show('appUpdateLink', /MyDeepalAndroid\/([5-9]|[1-9]\d+)\b/.test(navigator.userAgent));
+    show('appIconLink', navigator.userAgent.includes('MyDeepalIcons/1'));
     for (const part of ['windowsRB0','RB0','windowsRF0','RF0','trunk0','car1','hood0','windowsLB0','LB0','windowsLF0','LF0']) {
       for (const vehicle of document.querySelectorAll('.vehicle')) {
         const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';

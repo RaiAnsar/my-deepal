@@ -6,20 +6,21 @@ import WidgetKit
 struct ChargingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ChargingAttributes.self) { context in
-            LockScreenChargingView(name: context.attributes.vehicleName, state: context.state)
+            LockScreenChargingView(name: context.attributes.vehicleName, state: context.state, stale: context.isStale)
                 .padding(16)
                 .activityBackgroundTint(nil)
         } dynamicIsland: { context in
             let s = context.state
+            let phase = context.isStale ? "stale" : s.phase
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("\(s.percent)%", systemImage: ChargingStyle.symbol(s.phase))
+                    Label("\(s.percent)%", systemImage: ChargingStyle.symbol(phase))
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(ChargingStyle.color(s.phase))
+                        .foregroundStyle(ChargingStyle.color(phase))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    ChargingTime(state: s)
+                    ChargingTime(state: s, stale: context.isStale)
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                 }
@@ -31,13 +32,13 @@ struct ChargingLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 7) {
-                        ActivityBar(fraction: Double(s.percent) / 100, color: ChargingStyle.color(s.phase), height: 6)
+                        ActivityBar(fraction: Double(s.percent) / 100, color: ChargingStyle.color(phase), height: 6)
                         HStack {
-                            Text(ChargingStyle.title(s.phase))
+                            Text(ChargingStyle.title(phase))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(ChargingStyle.color(s.phase))
+                                .foregroundStyle(ChargingStyle.color(phase))
                             Spacer()
-                            if let a = s.currentA, s.isCharging {
+                            if let a = s.currentA, s.isCharging, !context.isStale {
                                 Text(Format.amps(a))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -53,18 +54,18 @@ struct ChargingLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: ChargingStyle.symbol(s.phase))
-                    .foregroundStyle(ChargingStyle.color(s.phase))
+                Image(systemName: ChargingStyle.symbol(phase))
+                    .foregroundStyle(ChargingStyle.color(phase))
             } compactTrailing: {
                 Text("\(s.percent)%")
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
             } minimal: {
                 ProgressView(value: Double(min(max(s.percent, 0), 100)), total: 100) {
-                    Image(systemName: ChargingStyle.symbol(s.phase))
+                    Image(systemName: ChargingStyle.symbol(phase))
                 }
                 .progressViewStyle(.circular)
-                .tint(ChargingStyle.color(s.phase))
+                .tint(ChargingStyle.color(phase))
             }
         }
     }
@@ -73,6 +74,7 @@ struct ChargingLiveActivity: Widget {
 enum ChargingStyle {
     static func symbol(_ phase: String) -> String {
         switch phase {
+        case "stale": "clock"
         case "complete": "checkmark.circle.fill"
         case "interrupted": "bolt.slash.fill"
         default: "bolt.fill"
@@ -81,6 +83,7 @@ enum ChargingStyle {
 
     static func color(_ phase: String) -> Color {
         switch phase {
+        case "stale": Color.secondary
         case "interrupted": Color("Warn")
         default: Color("Charging")
         }
@@ -88,6 +91,7 @@ enum ChargingStyle {
 
     static func title(_ phase: String) -> String {
         switch phase {
+        case "stale": "Last report"
         case "complete": "Fully charged"
         case "limit": "Charge limit reached"
         case "scheduled": "Waiting for schedule"
@@ -97,19 +101,21 @@ enum ChargingStyle {
     }
 }
 
-/// "3 h 41 min", or the final word once it stopped.
+/// The estimate stays anchored to the report between pushes.
 struct ChargingTime: View {
     let state: ChargingAttributes.ContentState
+    let stale: Bool
 
     var body: some View {
-        switch state.phase {
+        switch stale ? "stale" : state.phase {
+        case "stale": Text(Date(timeIntervalSince1970: TimeInterval(state.updatedAt)), style: .relative)
         case "complete": Text("Full")
         case "limit": Text("At limit")
         case "scheduled": Text("Waiting")
         case "interrupted": Text("Stopped")
         default:
-            if let m = state.minutesToFull {
-                Text(Format.duration(minutes: m))
+            if let end = state.endDate {
+                Text("≈ \(end, style: .time)")
             } else {
                 Text("Charging")
             }
@@ -120,9 +126,11 @@ struct ChargingTime: View {
 struct LockScreenChargingView: View {
     let name: String
     let state: ChargingAttributes.ContentState
+    let stale: Bool
 
     var body: some View {
-        let tint = ChargingStyle.color(state.phase)
+        let phase = stale ? "stale" : state.phase
+        let tint = ChargingStyle.color(phase)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
                 Label(name, systemImage: "car.side.fill")
@@ -131,9 +139,9 @@ struct LockScreenChargingView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
-                    Image(systemName: ChargingStyle.symbol(state.phase))
+                    Image(systemName: ChargingStyle.symbol(phase))
                         .font(.caption2.weight(.bold))
-                    Text(ChargingStyle.title(state.phase))
+                    Text(ChargingStyle.title(phase))
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(tint)
@@ -152,16 +160,13 @@ struct LockScreenChargingView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    if state.isCharging, let m = state.minutesToFull {
-                        Text("\(Format.duration(minutes: m)) to full")
+                    if stale {
+                        Text(Date(timeIntervalSince1970: TimeInterval(state.updatedAt)), style: .relative)
+                            .font(.subheadline)
+                    } else if state.isCharging, let end = state.endDate {
+                        Text("Around \(end, style: .time)")
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
-                        if let end = state.endDate {
-                            Text("Around \(end, style: .time)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
                     } else if state.phase == "complete" {
                         Text("Ready to drive")
                             .font(.subheadline.weight(.semibold))
@@ -176,7 +181,7 @@ struct LockScreenChargingView: View {
             ActivityBar(fraction: Double(state.percent) / 100, color: tint, height: 7)
 
             HStack {
-                if let a = state.currentA, state.isCharging {
+                if let a = state.currentA, state.isCharging, !stale {
                     Text(Format.amps(a)).monospacedDigit()
                 }
                 Spacer()

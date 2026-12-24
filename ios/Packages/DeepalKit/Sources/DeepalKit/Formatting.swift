@@ -67,6 +67,7 @@ public enum Format {
     }
 
     /// Older than this and the numbers should be flagged as stale. The service reads at least every 15 minutes.
+    public static let clockSkew: TimeInterval = 120
     public static let staleAfter: TimeInterval = 30 * 60
 
     public static func isStale(_ timestamp: Int?, now: Date = Date()) -> Bool {
