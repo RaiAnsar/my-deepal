@@ -20,7 +20,28 @@ for (let i = 0; i < 26*26; i++) {
   if (!names || (name && iso !== 'ZZ')) countries.push([iso,name ? name+' ('+iso+')' : iso]);
 }
 country.add(new Option('Select country',''));
-countries.sort((a,b) => a[1].localeCompare(b[1])).forEach(([iso,name]) => country.add(new Option(name,iso)));
+countries.sort((a,b) => a[1].localeCompare(b[1]));
+const search = byId('countrySearch');
+function filterCountries() {
+  const selected = country.value;
+  const query = search.value.trim().toLowerCase();
+  country.length = 1;
+  for (const [iso,name] of countries) {
+    if (iso === selected || name.toLowerCase().includes(query) || iso.toLowerCase() === query) {
+      country.add(new Option(name,iso));
+    }
+  }
+  country.value = selected;
+}
+search.oninput = () => {
+  country.value = '';
+  filterCountries();
+  if (country.options.length === 2) {
+    country.selectedIndex = 1;
+    country.onchange();
+  }
+};
+filterCountries();
 country.onchange = () => {
   if (latin.has(country.value)) gateway.value = 'release_znm';
   else if (['PK','AU'].includes(country.value)) gateway.value = 'release_ase';
@@ -75,10 +96,16 @@ async function work(action) {
   message('Connecting…');
   const controls = [...document.querySelectorAll('button')];
   controls.forEach(el => { el.disabled = true; });
+  const fields=[...document.querySelectorAll('#login input:enabled, #login select:enabled, #verify input:enabled, #theme')];
+  fields.forEach(el=>{ el.disabled=true; });
   try { await action(); }
   catch (err) { message(err.message || 'Could not connect. Check the car before retrying.', true); }
   finally {
     busy = false;
+    fields.forEach(el=>{ el.disabled=false; });
+    if (current && current.session !== 'none' && current.session !== 'ok') {
+      country.disabled = byId('gateway').disabled = true;
+    }
     controls.forEach(el => { el.disabled = false; });
     climateButtons();
   }
@@ -208,7 +235,10 @@ function render(state) {
     climateRequest = null;
     screen('account');
     byId('gateway').value = state.region.environment;
-    byId('country').value = state.region.country;
+    search.value = '';
+    filterCountries();
+    country.value = state.region.country;
+    show('searchRow',state.session === 'none');
     byId('country').disabled = byId('gateway').disabled = state.session !== 'none';
     show('login', true);
     show('verify', false);
@@ -271,7 +301,7 @@ function preview() {
 function signIn() {
   dashboard.reset();
   token = binding = climateRequest = challenge = undefined;
-  byId('code').value = byId('email').value = '';
+  byId('code').value = byId('phone').value = byId('email').value = '';
   byId('consent').checked = false;
   render({session:'none',region:{environment:'release_ase',country:''}});
 }
@@ -297,24 +327,43 @@ form('tokenForm', async () => {
   byId('token').value = '';
   render(await request('state'));
 });
+let usePhone = false;
+function selectContact(sms) {
+  if (busy || challenge) return;
+  usePhone = sms;
+  for (const id of ['email','phone']) {
+    const active = id === (sms ? 'phone' : 'email');
+    byId(id + 'Mode').setAttribute('aria-pressed', String(active));
+    show(id+'Row',active);
+    byId(id).required = active;
+    byId(id).disabled = !active;
+  }
+  text('sendCode',sms ? 'Send SMS code' : 'Send email code');
+  message();
+  byId(sms ? 'phone' : 'email').focus();
+}
+byId('phoneMode').onclick = () => selectContact(true);
+byId('emailMode').onclick = () => selectContact(false);
 async function sendCode() {
   const region = { country:byId('country').value.toUpperCase(), environment:byId('gateway').value };
   if (latin.has(region.country) && region.environment !== 'release_znm') throw new Error('Select Latin America for this country.');
-  const email = byId('email').value.trim();
-  const response = await request('login/request', { email, region });
+  const field = usePhone ? 'phone' : 'email';
+  const address = byId(field).value.trim();
+  const response = await request('login/request', { [field]:address, region });
   if (!response.challenge) throw new Error('Update the Worker before continuing.');
   challenge = response.challenge;
   lastSend = Date.now();
   country.value = region.country;
   gateway.value = response.region?.environment || region.environment;
-  byId('email').value = email;
+  byId(field).value = address;
   byId('code').value = '';
-  text('destination', email + ' · ' + country.value + ' · ' + gateway.selectedOptions[0].text + '. Use only the newest code.');
+  text('destination', address + ' · ' + country.value + ' · ' + gateway.selectedOptions[0].text + '. Use only the newest code.');
   show('sample', false);
   show('login', false);
   show('verify', true);
-  message('Check your email for a one-time code.');
-  byId('code').focus();
+  message(usePhone ? 'Check your texts for a one-time code.' : 'Check your email for a one-time code.');
+  // work() restores disabled form fields after this action returns.
+  requestAnimationFrame(() => byId('code').focus());
 }
 form('login', sendCode);
 byId('resend').onclick = () => {
@@ -324,6 +373,7 @@ byId('resend').onclick = () => {
 };
 byId('change').onclick = () => {
   challenge = null;
+  show('sample',hosted && !token);
   byId('code').value = '';
   show('login',true);
   show('verify',false);
@@ -331,11 +381,12 @@ byId('change').onclick = () => {
 };
 form('verify', async () => {
   const code = byId('code').value.replace(/[\s-]/g,'');
-  if (!/^\d{4,8}$/.test(code)) throw new Error('Enter the digits from your email code.');
+  if (!/^\d{4,8}$/.test(code)) throw new Error('Enter the digits from your verification code.');
   byId('code').value = '';
   const result = await request('login/verify', {code, challenge});
-  byId('email').value = '';
+  byId('phone').value = byId('email').value = '';
   challenge = null;
+  text('destination','');
   render(hosted ? result.state : result);
 });
 function ask(prompt, body) {

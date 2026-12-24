@@ -180,3 +180,54 @@ summary small { margin-top:6px }
 #timerEditor { margin-top: 10px }
 #timerShortcuts { gap: 6px }
 #timerStart { max-width: 100%; box-sizing: border-box }
+
+/* The vehicle and commands stay in the same DOM across dashboard layouts. */
+#theme { margin-left:auto; flex:0 1 7.6rem; width:auto; min-width:0; font-size:.9rem; padding:8px; min-height:44px }
+header { margin-bottom:16px; flex-wrap:wrap }
+header #exit { margin:0 }
+#controlArea[data-page=climate] :is(#vehicleArea,#seats),
+#controlArea[data-page=vehicle] :is(#climate,#seats),
+#controlArea[data-page=seats] :is(#vehicleArea,#climate) { display:none }
+#combined { padding-top:12px; border-top:1px solid var(--stroke) }
+#combined b { font-size:1.25rem }
+#coverage { color:var(--muted) }
+#login .seg { margin-top:0 }
+#login .seg [aria-pressed=true] { color:var(--accent); font-weight:700 }
+:root[data-theme=compact] #car article { padding:14px; gap:10px; border-radius:16px; margin-top:10px }
+:root[data-theme=compact] .range { min-height:106px }
+:root[data-theme=compact] nav { padding:4px; border-radius:20px }
+:root[data-theme=compact] nav button { border-radius:16px }
+:root[data-theme=milky] {
+  --ink:#f5f3ff; --ground:#121322; --surface:#242439; --well:#343451; --accent:#c8baff; --muted:#c0bed6;
+  font-family:ui-rounded,"SF Pro Rounded",system-ui,sans-serif;
+  background:radial-gradient(ellipse at top left,#403058,transparent 64%),linear-gradient(150deg,var(--ground),#12202d) fixed;
+}
+[data-theme=milky] #car article, [data-theme=milky] .intro {
+  border-radius:30px; border:1px solid #d3c2ff42;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 94%,var(--accent)),var(--surface));
+  box-shadow:0 12px 35px #392e6714;
+}
+[data-theme=milky] .range { display:flex; flex-direction:column; text-align:center }
+[data-theme=milky] .range h2 { font-size:3.55rem; font-weight:700 }
+[data-theme=milky] .vehicle { width:90%; margin:-12px auto 0; filter:drop-shadow(0 14px 12px #35265c22) }
+[data-theme=milky] :is(input,select,button) { border-radius:24px }
+[data-theme=milky] nav { box-shadow:0 10px 30px #302a5333 }
+:root[data-theme=studio] { --ground:#070b0e; --surface:var(--ground); --accent:#58ded1; --well:#1a262b; --stroke:#85969e45 }
+[data-theme=studio] #car article { padding:16px 0 24px; border:0; border-bottom:1px solid var(--stroke); border-radius:0; box-shadow:none; margin-top:0 }
+[data-theme=studio] #car .hero { background:none }
+[data-theme=studio] .range { min-height:174px; grid-template-columns:40% 60% }
+[data-theme=studio] #name { font-size:2.2rem; font-weight:780 }
+[data-theme=studio] :is(#controlPages,#energy>.seg) { background:transparent; border-radius:0; border-bottom:1px solid var(--stroke); padding:0 }
+[data-theme=studio] :is(#controlPages,#energy>.seg) button { min-height:48px; border-radius:0; font-weight:600; color:var(--muted) }
+[data-theme=studio] :is(#controlPages,#energy>.seg) [aria-pressed=true] { box-shadow:inset 0 -3px var(--accent); color:var(--accent) }
+[data-theme=studio] nav { bottom:0; width:100%; max-width:500px; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); border-radius:0; border-width:1px 0 0; box-shadow:none }
+[data-theme=studio] nav button { font-size:clamp(.79rem,3.5vw,.95rem); min-width:0; overflow-wrap:anywhere; padding-inline:2px }
+[data-theme=studio] nav button[aria-pressed=true] { background:transparent; box-shadow:inset 0 3px var(--accent) }
+@media (prefers-color-scheme:light) {
+  :root[data-theme=milky] {
+    --ink:#23213b; --muted:#645e77; --accent:#5441b2; --surface:#fffeff; --well:#efedf9; --ground:#faf6f2;
+    background:linear-gradient(155deg,#e6e4ff 0%,#fff9f4 47%,#dff3fd) fixed;
+  }
+  :root[data-theme=studio] { --ground:#fff; --accent:#00746b; --well:#eef5f5; --ink:#131b1e; --muted:#556268 }
+  :root[data-theme=milky] button.primary, :root[data-theme=studio] button.primary { color:white }
+}

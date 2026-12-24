@@ -12,7 +12,7 @@ const dashboard = (() => {
   function reset() {
     epoch++;
     scope=undefined; log=null; scopeError=false;
-    tab='Car'; filter='drives'; week=false; offset=0;
+    tab='Car'; controlPage='vehicle'; filter='drives'; week=false; offset=0;
     show('pricing',false); show('pressure',false);
     byId('visits').replaceChildren(); byId('events').replaceChildren();
     byId('pricing').reset();
@@ -67,14 +67,40 @@ const dashboard = (() => {
         localStorage.setItem(key,JSON.stringify({car,grantView:binding,log}));
     } catch { scopeError=true; }
   }
+  let controlPage='vehicle';
+  function chooseTheme(value) {
+    const theme=['milky','studio'].includes(value)?value:'compact';
+    document.documentElement.dataset.theme=theme;
+    byId('theme').value=theme;
+    show('tabControls',theme==='studio');
+    text('tabDiagnostics',theme==='studio'?'Health':'Diagnostics');
+    text('tabCar',theme==='studio'?'Home':'Car');
+    if (current && !byId('car').hidden) changeTab(tab);
+  }
   function changeTab(next) {
-    tab=next;
-    for (const [name,page] of [['Car','overview'],['Energy','energy'],['Diagnostics','diagnostics']]) {
-      show(page,tab===name);
+    const studio=byId('theme').value==='studio';
+    tab=next==='Controls' && !studio?'Car':next;
+    const controls=tab==='Controls';
+    for (const name of ['Car','Controls','Energy','Diagnostics']) {
       byId('tab'+name).setAttribute('aria-pressed',String(name===tab));
     }
-    text('name',tab==='Car'?current.vehicle?.name || 'My car':tab);
-    if (tab==='Energy') draw();
+    show('overview',tab==='Car' || controls);
+    show('energy',tab==='Energy');
+    show('diagnostics',tab==='Diagnostics');
+    show('controlPages',controls);
+    show('controlArea',!studio || controls);
+    document.querySelector('#overview .hero').hidden=controls;
+    show('alerts',!controls);
+    const pages=['vehicle','climate','seats'];
+    const available=page=>page==='vehicle' || !byId(page).hidden;
+    if (!available(controlPage)) controlPage='vehicle';
+    for (const page of pages) {
+      show(page+'Page',available(page));
+      byId(page+'Page').setAttribute('aria-pressed',String(page===controlPage));
+    }
+    byId('controlArea').dataset.page=controls?controlPage:'all';
+    text('name',tab==='Car'?current.vehicle?.name || 'My car':byId('tab'+tab).textContent);
+    if (tab==='Energy' && log) draw();
   }
   function init() {
     // Discard the open view when another tab signs out or changes grant.
@@ -94,7 +120,18 @@ const dashboard = (() => {
       const img=make('img'); img.src='/s05/'+part+'.png'; img.alt='';
       document.querySelector('.vehicle').append(img);
     }
-    for (const name of ['Car','Energy','Diagnostics']) byId('tab'+name).onclick=()=>{
+    let savedTheme;
+    try { savedTheme=localStorage.getItem('mydeepal.theme'); } catch {}
+    chooseTheme(savedTheme);
+    byId('theme').onchange=event=>{
+      chooseTheme(event.target.value);
+      try { localStorage.setItem('mydeepal.theme',event.target.value); } catch {}
+    };
+    for (const page of ['vehicle','climate','seats']) byId(page+'Page').onclick=()=>{
+      controlPage=page;
+      changeTab('Controls');
+    };
+    for (const name of ['Car','Controls','Energy','Diagnostics']) byId('tab'+name).onclick=()=>{
       changeTab(name); message(); window.scrollTo(0,0);
     };
     for (const id of ['drives','ev','charges']) byId(id).onclick=()=>{ filter=id; draw(); };
@@ -104,6 +141,8 @@ const dashboard = (() => {
     byId('editRate').onclick=()=>{
       byId('price').value=log.price??'';
       byId('capacity').value=log.capacity;
+      byId('tankSize').value=log.tankSize??'';
+      byId('petrolRate').value=log.petrolRate??'';
       byId('currency').value=log.currency;
       show('pricing',byId('pricing').hidden);
     };
@@ -115,9 +154,12 @@ const dashboard = (() => {
       };
       const price=byId('price').value.trim()?number('price'):null;
       const capacity=number('capacity'),currency=byId('currency').value.trim().toUpperCase();
-      if (!(capacity>0 && capacity<=1000) || (price!==null && (!valid(price)||!/^[A-Z]{3}$/.test(currency))))
-        return message('Check battery size, price and three-letter currency (such as COP).',true);
-      Object.assign(log,{price,capacity,currency});
+      const tankSize=byId('tankSize').value.trim()?number('tankSize'):null;
+      const petrolRate=byId('petrolRate').value.trim()?number('petrolRate'):null;
+      if (!(capacity>0 && capacity<=1000) || (tankSize!==null && !(tankSize>0 && tankSize<=1000))
+          || [price,petrolRate].some(p=>p!==null && (!valid(p) || !/^[A-Z]{3}$/.test(currency))))
+        return message('Check capacities, rates and three-letter currency (such as PKR).',true);
+      Object.assign(log,{price,capacity,currency,tankSize,petrolRate});
       message(); save(); show('pricing',false); draw();
     };
     byId('tires').onclick=()=>show('pressure',byId('pressure').hidden);
@@ -239,7 +281,7 @@ const dashboard = (() => {
       if (seq!==epoch) return;
       const panel=byId('events');panel.replaceChildren();
       if (!events.length) panel.append(make('p','No recent alerts.'));
-      for (const ev of events) {
+      for (const ev of energyLog.recentEvents(events)) {
         const item=make('details');
         item.append(make('summary',ev.title+' · '+time(ev.t)),make('p',ev.body));
         panel.append(item);
@@ -259,7 +301,8 @@ const dashboard = (() => {
     const charging=filter==='charges';
     show('chargeControls',charging);
     const all=energyLog.visits(log.rows,log.modes).filter(v=>charging?v.kind==='charge':v.kind==='drive' && (filter!=='ev'||v.ev));
-    const records=all.map(v=>({v,kwh:energyLog.period(v,from,to,log.capacity)})).filter(r=>r.kwh!==undefined);
+    const records=all.map(v=>({v,kwh:energyLog.period(v,from,to,log.capacity),
+      petrol:energyLog.period(v,from,to,100,true)})).filter(r=>r.kwh!==undefined);
     show('evSummary',filter==='ev');
     if (filter==='ev') {
       const likely=records.filter(r=>r.v.mode==='auto').length;
@@ -270,6 +313,27 @@ const dashboard = (() => {
     text('measure',(charging?'Battery added':'Battery used')+(records.length!==measured.length?' · partial':''));
     text('kwh',sum==null?'—':round(sum)+' kWh');text('cost',cost(sum));
     text('rate',log.capacity+' kWh · '+(log.price==null?'Set your tariff':cost(1)+' / kWh'));
+    const litres=points=>points===0?0:points==null || !log.tankSize?null:points*log.tankSize/100;
+    const volume=points=>litres(points)==null?points==null?'Unknown':round(points)+'% of tank':round(litres(points))+' L';
+    const money=value=>value==null?'—':log.currency+' '+round(value);
+    const petrolCost=points=>points===0?0:litres(points)==null || log.petrolRate==null?null:litres(points)*log.petrolRate;
+    const known=records.filter(r=>valid(r.petrol));
+    const points=known.length?known.reduce((s,r)=>s+r.petrol,0):null;
+    const partial=known.length<records.length || measured.length<records.length || records.some(r=>r.v.partial);
+    const petrolTotal=petrolCost(points);
+    show('petrolPanel',!charging);
+    show('combined',!charging);
+    text('litres',volume(points));
+    text('petrolCost',money(petrolTotal));
+    text('totalCost',money(partial || petrolTotal==null || sum==null || log.price==null?null:sum*log.price+petrolTotal));
+    const notes=[];
+    if (!charging && records.length) {
+      if (partial) notes.push('Partial readings. Each estimate includes only measured changes.');
+      if (points>0 && (!log.tankSize || log.petrolRate==null)) notes.push('Set tank size and petrol price for fuel costs.');
+      if (points===0 && !partial) notes.push('A steady gauge can miss small amounts of petrol.');
+    }
+    text('coverage',notes.join(' '));
+    show('coverage',!!notes.length);
     show('chart',week && measured.length>0);
     if (week) {
       const chart=byId('chart');chart.replaceChildren();
@@ -290,13 +354,14 @@ const dashboard = (() => {
     }
     const list=byId('visits');list.replaceChildren();
     if (!records.length) list.append(make('p',filter==='ev'?'No likely or confirmed EV drives. Check Drives to mark a trip.':'No sessions recorded for this period.'));
-    for (const {v,kwh} of records) {
+    for (const {v,kwh,petrol} of records) {
       const card=make('details'),summary=make('summary'),row=make('div'); row.className='row';
       const mode=v.mode==='ev'?'EV only':v.mode==='fuel'?'Fuel used':v.fuel;
       row.append(make('b',(v.gap?'Recovered · ':'')+time(v.gap?v.to:v.from)),make('b',kwh==null?'Unknown':round(kwh)+' kWh'));
       const split=!v.gap && (v.from<from || v.to>to);
-      summary.append(row,make('small',[split?'Spans periods':valid(v.distance)?round(v.distance)+' km':null,mode,v.partial?'Partial':null,cost(kwh)].filter(Boolean).join(' · ')));
+      summary.append(row,make('small',[split?'Spans periods':valid(v.distance)?round(v.distance)+' km':null,mode,v.partial?'Partial':null,charging?cost(kwh):volume(petrol)].filter(Boolean).join(' · ')));
       card.append(summary,make('p',v.initial+'% → '+v.final+'% · '+time(v.from)+' – '+time(v.to)));
+      if (!charging) card.append(make('p','Electricity · '+cost(kwh)+' / Petrol · '+money(petrolCost(petrol))));
       if (split && valid(v.distance)) card.append(make('p','Whole trip · '+round(v.distance)+' km. Energy and cost above cover this period only.'));
       if (!charging) {
         const group=make('div');group.className='seg';

@@ -1,3 +1,4 @@
+import { loginContact, sendLoginCode, verifyLoginCode } from './login-contact.mjs';
 // One Durable Object per account: owns the Changan session, the car's last state, alert memory, devices and settings.
 
 import { timerView, schedulePoll, editTimer, cancelPending, claimTimer, pollAlarm, endTimerSession } from './climate-timer.mjs';
@@ -158,14 +159,15 @@ export class Car extends DurableObject {
     return this.exclusive('login', () => this.adopt(this.makeClient(session)));
   }
 
-  async loginRequest(email, region) {
+  async loginRequest(details, region) {
     return this.exclusive('login', async () => {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254) throw new Error('Check your email address.');
       const route = loginRegion(region, await this.store.get('session'), this.env);
       const client = this.makeClient(route);
-      await client.requestEmailCode(email);
+      const contact = loginContact(typeof details === 'string' ? {email:details} : details, route.country);
+      if (!contact) throw new Error('Check your registered email or phone number and country.');
+      await sendLoginCode(client, contact);
       const challenge = region === undefined ? undefined : crypto.randomUUID();
-      await this.store.put('pendingLogin', { email, session: client.getSession(), challenge, expiresAt: seconds() + 600 });
+      await this.store.put('pendingLogin', { ...contact, session: client.getSession(), challenge, expiresAt: seconds() + 600 });
       return { ok: true, challenge };
     });
   }
@@ -176,7 +178,7 @@ export class Car extends DurableObject {
       if (!pending) return { error: 'no_pending_login' };
       checkChallenge(pending, challenge, seconds());
       const client = this.makeClient(pending.session);
-      await client.loginWithEmailCode(pending.email, String(code).trim());
+      await verifyLoginCode(client, pending, String(code).trim());
       return this.adopt(client);
     });
   }

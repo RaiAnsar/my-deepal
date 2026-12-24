@@ -165,9 +165,27 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/login/request", body: Body(email: email), rejectsErrorBody: true)
     }
 
+    public enum LoginContact: Sendable {
+        case email(String)
+        case phone(String)
+    }
+
     public func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
-        struct Body: Encodable { var email: String; var region: AccountRegion }
-        let ack: Ack = try await send("POST", "v1/login/request", body: Body(email: email, region: region), rejectsErrorBody: true)
+        try await requestLoginCode(contact: .email(email), region: region)
+    }
+
+    public func requestLoginCode(contact: LoginContact, region: AccountRegion) async throws -> String {
+        struct Body: Encodable {
+            var email: String?
+            var phone: String?
+            let region: AccountRegion
+        }
+        var body = Body(region: region)
+        switch contact {
+        case .email(let email): body.email = email
+        case .phone(let phone): body.phone = phone
+        }
+        let ack: Ack = try await send("POST", "v1/login/request", body: body, rejectsErrorBody: true)
         guard let id = ack.challenge, !id.isEmpty else { throw APIError.service(message: "Update your service to use regional sign-in.") }
         return id
     }

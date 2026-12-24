@@ -402,12 +402,12 @@ final class CarModel {
 
     // MARK: Sign-in
 
-    func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
+    func requestLoginCode(contact: APIClient.LoginContact, region: AccountRegion) async throws -> String {
         if ConfigStore.isCommunity {
-            return try await APIClient(config: .onboarding).requestLoginCode(email: email, region: region)
+            return try await APIClient(config: .onboarding).requestLoginCode(contact: contact, region: region)
         }
         guard let api else { throw APIError.notConfigured }
-        return try await api.requestLoginCode(email: email, region: region)
+        return try await api.requestLoginCode(contact: contact, region: region)
     }
 
     private func clearOwner(deleteLocal: Bool = false) async {

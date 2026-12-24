@@ -92,6 +92,7 @@ struct SettingsView: View {
                 .listRowBackground(Theme.surface)
 
                 Section("Appearance") {
+                    ThemePicker()
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
                     }

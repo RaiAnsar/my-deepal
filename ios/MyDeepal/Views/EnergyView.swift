@@ -41,6 +41,7 @@ private extension EnergyLog {
 private func kmText(_ km: Double) -> String { km.formatted(.number.precision(.fractionLength(0...1))) + " km" }
 
 struct EnergyView: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     let model: CarModel
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var size
@@ -114,7 +115,7 @@ struct EnergyView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
-            .background(Theme.ground.ignoresSafeArea())
+            .background(DashboardBackground().ignoresSafeArea())
             .navigationTitle("Energy")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
@@ -223,10 +224,14 @@ struct EnergyView: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
-            Picker("Activity", selection: $filter) {
-                ForEach(EnergyFilter.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+            if theme == .studio {
+                StudioTabs(options: EnergyFilter.allCases, selection: $filter) { $0.rawValue }
+            } else {
+                Picker("Activity", selection: $filter) {
+                    ForEach(EnergyFilter.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             let layout = size >= .xLarge ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 Picker("Period", selection: $weekly) {

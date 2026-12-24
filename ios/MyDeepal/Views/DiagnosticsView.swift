@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Nearby readings from the car, with a separate on-demand S05 pack snapshot.
 struct DiagnosticsView: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Bindable var model: DiagnosticsModel
     let rate: ElectricityRate?
     @State private var confirmReset = false
@@ -10,13 +11,13 @@ struct DiagnosticsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 12) { content }
+                VStack(spacing: theme.spacing) { content }
                     .padding(.horizontal, 16)
                     .padding(.top, 2)
                     .padding(.bottom, 28)
             }
-            .background(Theme.ground.ignoresSafeArea())
-            .navigationTitle("Diagnostics")
+            .background(DashboardBackground().ignoresSafeArea())
+            .navigationTitle(theme == .studio ? "Health" : "Diagnostics")
             .toolbarTitleDisplayMode(.inlineLarge)
         }
         .confirmationDialog("Reset the logged drives?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -32,7 +33,7 @@ struct DiagnosticsView: View {
                 VehicleArtwork(openings: nil)
                     .frame(maxHeight: 166)
                     .frame(maxWidth: .infinity)
-                    .background(LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(0.09)],
+                    .background(LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
                                                startPoint: .top, endPoint: .bottom))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 12) {

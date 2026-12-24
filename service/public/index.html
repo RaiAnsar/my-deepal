@@ -17,7 +17,9 @@
 </head>
 <body>
 <main>
-<header><img src="/icon.png" width="36" height="36" alt=""><strong>My Deepal</strong><button id="exit" class="link" hidden>Disconnect</button></header>
+<header><img src="/icon.png" width="36" height="36" alt=""><strong>My Deepal</strong><select id="theme" aria-label="Dashboard theme">
+  <option value="compact">Compact</option><option value="milky">Milky</option><option value="studio">Studio</option>
+</select><button id="exit" class="link" hidden>Disconnect</button></header>
 <p id="appUpdateLink" hidden><a href="/app-updates">Check for app updates</a></p>
 <section id="pair" hidden>
   <div class="intro"><img src="/car.png" width="102" alt=""><small>Owner access</small><h1>Connect<br>your car</h1><p id="host"></p></div>
@@ -33,6 +35,15 @@
   <h1 id="pairTitle">Pair your account</h1>
   <p>New owner? Register and link one car in the official app first. Signing in here can sign that app out.</p>
   <form id="login">
+    <div class="seg" role="group" aria-label="Sign in with">
+      <button type="button" id="emailMode" aria-pressed="true">Email</button>
+      <button type="button" id="phoneMode" aria-pressed="false">Phone</button>
+    </div>
+    <label id="emailRow">Changan email<input type="email" autocomplete="email" id="email" required></label>
+    <label id="phoneRow" hidden>Registered phone number<input type="tel" autocomplete="tel" id="phone" maxlength="40" disabled>
+      <small>Use your linked local number or include the country code, e.g. +92 300 1234567. Changan sends the code by SMS.</small>
+    </label>
+    <label id="searchRow">Find country<input id="countrySearch" type="search" placeholder="Search by name or country initials" autocomplete="off"></label>
     <label>Registered country<select id="country" required></select></label>
     <p>Choose the country on your Changan account. Colombia (CO) uses Latin America.</p>
     <label>Account region<select id="gateway">
@@ -41,14 +52,13 @@
       <option value="release_eu">Europe</option>
       <option value="release_znm">Latin America</option>
     </select></label>
-    <label>Changan email<input type="email" autocomplete="email" id="email" required></label>
-    <label class="consent" id="privacy" hidden><input type="checkbox" id="consent">I agree to Acefina using my Changan session to read my car and send requested controls. The service keeps the session, car reports and alerts for up to 30 days after sign-in. Signing out deletes them. Only the latest sign-in stays active.</label>
-    <button class="primary">Send email code</button>
+    <label class="consent" id="privacy" hidden><input type="checkbox" id="consent">I agree to Acefina using my Changan session to read my car and send requested controls. The service keeps the session, car reports and alerts for up to 30 days after sign-in. Signing out deletes them. Only the latest sign-in stays active. When enabled, sign-in and usage statistics use coded identifiers and stay for up to 90 days after collection, including after sign-out.</label>
+    <button class="primary" id="sendCode">Send email code</button>
   </form>
   <button type="button" class="link" id="clearLocal" hidden>Delete earlier energy data on this device</button>
   <form id="verify" hidden>
-    <p id="destination"></p>
-    <label>Email code<input autocomplete="one-time-code" inputmode="numeric" id="code" required></label>
+    <p id="destination" aria-live="polite"></p>
+    <label>Verification code<input autocomplete="one-time-code" inputmode="numeric" id="code" required></label>
     <button class="primary">Sign in</button>
     <button type="button" id="resend" class="link">Send a new code</button>
     <button type="button" id="change" class="link">Change sign-in details</button>
@@ -57,6 +67,9 @@
 <section id="car" hidden>
   <div class="row"><h1 id="name"></h1><button id="refresh" class="link">Refresh</button></div>
   <p id="updated"></p>
+  <div id="controlPages" class="seg" role="group" aria-label="Controls" hidden>
+    <button id="vehiclePage">Vehicle</button><button id="climatePage">Climate</button><button id="seatsPage">Seats</button>
+  </div>
   <div id="overview">
   <article class="hero">
     <div class="range"><div><small id="rangeLabel">Total range</small><h2><span id="range"></span> <em>km</em></h2>
@@ -67,9 +80,12 @@
     </div>
     <div class="row"><small id="charging"></small><b id="odo"></b></div>
   </article>
+  <div id="controlArea">
+  <div id="vehicleArea">
   <div id="protected" class="row" hidden></div>
   <div id="quick" class="row"><button id="tires">Tires</button><button id="flash">Flash</button><button id="horn">Horn</button><button id="find">Find car</button></div>
   <article id="pressure" hidden><div class="row"><h3>Tire pressure</h3><small>PSI · last report</small></div><div class="pair" id="wheels"></div></article>
+  </div>
   <article id="climate">
     <div class="row"><h3>Climate</h3><b id="cabin"></b></div>
     <div class="row">
@@ -100,6 +116,7 @@
     </div>
   </article>
   <article id="seats" hidden></article>
+  </div>
   <article id="alerts"><h3>Recent alerts</h3><div id="events"></div><a id="controlSetup" hidden>Set up vehicle controls</a><a href="/updates" id="background" hidden>Widget &amp; background alerts</a></article>
   <p id="region"></p>
   </div>
@@ -108,19 +125,29 @@
     <div class="seg"><button id="drives">Drives</button><button id="ev">EV drives</button><button id="charges">Charging</button></div>
     <div class="row" id="period"><div class="seg"><button id="day">Day</button><button id="week">Week</button></div>
       <button id="previous" aria-label="Previous period">‹</button><b id="dates"></b><button id="next" aria-label="Next period">›</button></div>
-    <article><div class="pair"><div><small id="measure"></small><b id="kwh"></b></div><div><small>Est. cost</small><b id="cost"></b></div></div>
+    <article><div class="pair"><div><small id="measure"></small><b id="kwh"></b></div><div><small>Est. electricity</small><b id="cost"></b></div></div>
+      <div class="pair" id="petrolPanel">
+        <div><small>Est. petrol</small><b id="litres"></b></div>
+        <div><small>Est. petrol cost</small><b id="petrolCost"></b></div>
+      </div>
+      <div class="row" id="combined"><small>Estimated total</small><b id="totalCost"></b></div>
+      <small id="coverage"></small>
       <div id="chart" hidden></div>
       <div class="row"><small id="rate"></small><button class="link" id="editRate">Edit rate</button></div>
       <form id="pricing" hidden>
         <div class="pair"><label>Rate per kWh<input id="price" inputmode="decimal" placeholder="Optional"></label><label>Currency<input id="currency" autocomplete="off" maxlength="3" pattern="[A-Za-z]{3}" placeholder="COP"></label></div>
         <label>Battery capacity (kWh)<input id="capacity" required inputmode="decimal"></label>
+        <div class="pair">
+          <label>Tank size (L)<input id="tankSize" inputmode="decimal" placeholder="Optional"></label>
+          <label>Petrol per litre<input id="petrolRate" inputmode="decimal" placeholder="Optional"></label>
+        </div>
         <button class="primary">Save on this device</button>
       </form>
     </article>
     <article id="mileage" hidden></article>
     <p id="historyStatus" role="status"></p><div id="visits"></div>
     <p>Likely EV means the fuel gauge stayed steady as the battery fell. Small fuel use or a stop between reports can go undetected. Tap a drive to correct it.</p>
-    <p>Net battery estimates exclude petrol and charging losses. Recovered distances count on arrival. A gap can cover multiple drives.</p>
+    <p>Net battery use excludes charging losses. Petrol uses gauge changes adjusted for possible refuels. Recovered distances count on arrival and may include several drives.</p>
   <article id="chargeControls">
     <div class="row"><h3>Charging</h3><b id="reported"></b></div>
     <p id="limitTime" hidden></p>
@@ -148,7 +175,7 @@
       <a id="scan" href="/diagnostics" hidden>Open read-only scanner</a>
       <p>Battery readings depend on the vehicle and adapter. Missing readings are unknown.</p></article>
   </div>
-  <nav aria-label="Dashboard"><button id="tabCar">Car</button><button id="tabEnergy">Energy</button><button id="tabDiagnostics">Diagnostics</button></nav>
+  <nav aria-label="Dashboard"><button id="tabCar">Car</button><button id="tabControls" hidden>Controls</button><button id="tabEnergy">Energy</button><button id="tabDiagnostics">Diagnostics</button></nav>
 </section>
 <div role="status" aria-live="polite" id="status" hidden></div>
 <dialog id="confirm"><h3 id="prompt"></h3><p id="warning"></p>

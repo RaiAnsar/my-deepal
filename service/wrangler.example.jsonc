@@ -9,8 +9,14 @@
   "workers_dev": true,
   "preview_urls": false,
   "assets": { "directory": "./public" },
-  "durable_objects": { "bindings": [{ "name": "CAR", "class_name": "Car" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Car"] }],
+  "durable_objects": { "bindings": [
+    { "name": "CAR", "class_name": "Car" },
+    { "name": "ANALYTICS_STORE", "class_name": "Analytics" }
+  ] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Car"] },
+    { "tag": "v2", "new_sqlite_classes": ["Analytics"] }
+  ],
   "observability": { "enabled": true },
   // Watchdog only: the Durable Object's own alarm handles adaptive polling.
   "triggers": { "crons": ["*/30 * * * *"] },
@@ -22,6 +28,7 @@
     "HOSTED_BETA": "off",
     "HOSTED_CONTROLS": "off",
     "LOGIN_DIAGNOSTICS": "off",
+    "LOGIN_ANALYTICS": "off",
     // Sales country code for your Changan / Deepal account (e.g. "NO", "AU", "TH", "PK", "GB").
     "COUNTRY": "PK",
     // Gateway environment from homey-deepal / ha-deepal-alternative (e.g. "release_ase", "release_eu").
@@ -31,6 +38,7 @@
   }
   // Required Worker secret (npx wrangler secret put APP_TOKEN):
   //   APP_TOKEN    — random bearer token shared with your iOS app (e.g. `openssl rand -hex 32`)
+  //   ANALYTICS_KEY — separate stable random key (at least 32 characters) when LOGIN_ANALYTICS is on
   //
   // Optional APNs push & Live Activity secrets:
   //   APNS_KEY     — contents of your Apple Push Notification AuthKey_*.p8 file

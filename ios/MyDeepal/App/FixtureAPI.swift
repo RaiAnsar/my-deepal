@@ -235,7 +235,7 @@ actor FixtureAPI: ServiceAPI {
     }
 
     func setPIN(_ pin: String) async throws { current.hasPin = true }
-    func requestLoginCode(email: String, region: AccountRegion) async throws -> String { "fixture" }
+    func requestLoginCode(contact: APIClient.LoginContact, region: AccountRegion) async throws -> String { "fixture" }
     func verifyLogin(code: String, challenge: String?) async throws -> ServiceState { current }
     func registerDevice(token: String, environment: String, liveActivityStartToken: String?) async throws {}
     func registerLiveActivity(token: String, environment: String?) async throws {}

@@ -3,6 +3,7 @@ import SwiftUI
 
 /// One continuous vehicle surface. Tire alarms take priority over the preferred camera angle.
 struct VehicleHero: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Bindable var model: CarModel
     let state: ServiceState
     let settings: ServiceSettings?
@@ -22,14 +23,14 @@ struct VehicleHero: View {
     }
 
     private var tiresVisible: Bool { showTires || tireAlarm }
-    private var stacked: Bool { size >= .xxLarge }
+    private var stacked: Bool { theme == .milky || size >= .xxLarge }
 
     var body: some View {
         VStack(spacing: 10) {
             VStack(spacing: 0) {
                 stage
                     .background {
-                        LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(colorScheme == .dark ? 0.13 : 0.09)],
+                        LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     }
                 Button(action: openEnergy) {
@@ -79,11 +80,11 @@ struct VehicleHero: View {
     private var stage: some View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: theme == .milky ? .center : .leading, spacing: 6) {
                 if let range = state.totalRangeKm ?? state.battery?.rangeKm {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(range.rounded().formatted(.number.precision(.fractionLength(0))))
-                            .font(.system(size: rangeSize, weight: .semibold, design: .rounded))
+                            .font(.system(size: rangeSize * (theme == .milky ? 1.22 : 1), weight: .semibold, design: theme == .studio ? .default : .rounded))
                             .tracking(-1.3)
                             .monospacedDigit()
                         Text("km").font(.headline).foregroundStyle(Theme.muted)
@@ -122,9 +123,9 @@ struct VehicleHero: View {
                     .foregroundStyle(Color.accentColor)
                 }
             }
-            .padding(.leading, 18)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, theme == .milky ? 0 : 18)
+            .padding(.vertical, theme == .compact ? 5 : 12)
+            .frame(maxWidth: .infinity, alignment: theme == .milky ? .center : .leading)
             .frame(width: stacked ? nil : (tiresVisible ? 154 : 134), alignment: .leading)
 
             if tiresVisible {

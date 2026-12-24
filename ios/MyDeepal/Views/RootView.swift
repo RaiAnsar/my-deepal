@@ -3,11 +3,13 @@ import SwiftUI
 
 /// Vehicle controls, energy history and the nearby OBD dongle.
 struct RootView: View {
-    enum Section: Hashable { case car, energy, diagnostics }
+    enum Section: Hashable { case car, controls, energy, diagnostics }
 
     @Bindable var model: CarModel
     private var diagnostics: DiagnosticsModel { model.diagnostics }
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+    @State private var showSettings = false
     @State private var selection = RootView.firstSection
 
     var body: some View {
@@ -21,15 +23,24 @@ struct RootView: View {
 
     private var tabs: some View {
         TabView(selection: $selection) {
-            Tab("Car", systemImage: "car.side.fill", value: Section.car) {
-                MainView(model: model) { selection = .energy }
+            Tab(theme == .studio ? "Home" : "Car", systemImage: "car.side.fill", value: Section.car) {
+                MainView(model: model, showSettings: $showSettings) { selection = .energy }
+            }
+            if theme == .studio {
+                Tab("Controls", systemImage: "slider.horizontal.3", value: Section.controls) {
+                    MainView(model: model, showSettings: $showSettings, controlsOnly: true) { selection = .energy }
+                }
             }
             Tab("Energy", systemImage: "bolt.fill", value: Section.energy) {
                 EnergyView(model: model)
             }
-            Tab("Diagnostics", systemImage: "waveform.path.ecg", value: Section.diagnostics) {
+            Tab(theme == .studio ? "Health" : "Diagnostics", systemImage: "waveform.path.ecg", value: Section.diagnostics) {
                 DiagnosticsView(model: diagnostics, rate: model.energy.log.rate)
             }
+        }
+        .modifier(DashboardSession(model: model, showSettings: $showSettings, carVisible: selection == .car || selection == .controls))
+        .onChange(of: theme) { _, value in
+            if value != .studio && selection == Section.controls { selection = .car }
         }
         .task(id: scenePhase == .active && model.isConfigured && selection != .diagnostics) {
             guard scenePhase == .active, model.isConfigured, selection != .diagnostics else { return }
@@ -57,6 +68,7 @@ struct RootView: View {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-fixtureTab"), i + 1 < args.count {
             if args[i + 1] == "diagnostics" { return .diagnostics }
+            if args[i + 1] == "controls" { return .controls }
             if args[i + 1] == "energy" { return .energy }
         }
         #endif

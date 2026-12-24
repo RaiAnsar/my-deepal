@@ -1,6 +1,6 @@
 # My Deepal
 
-An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region, enter your email and confirm your code. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android includes Energy, read-only Bluetooth diagnostics, a widget and optional periodic alert checks. The mobile web dashboard also tracks energy. The reference vehicle is a Deepal S05 REEV in Pakistan.
+An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region and confirm a code sent to your registered email or phone. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android includes Energy, read-only Bluetooth diagnostics, a widget and optional periodic alert checks. The mobile web dashboard also tracks energy. The reference vehicle is a Deepal S05 REEV in Pakistan.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="iPhone dashboard with Start and Stop controls" width="260" />
@@ -146,7 +146,11 @@ Select your iPhone as the destination in Xcode and run the **Debug** configurati
 
 ### 3. Sign In Once
 
-Open **My Deepal** on your iPhone, tap **Sign in**, choose the account gateway and sales country, then enter the email address registered on your Changan/Deepal account to receive a one-time code.
+Open **My Deepal** on your iPhone, tap **Sign in**, choose the account gateway and sales country, then choose **Email** or **Phone** and enter the address or number linked to your Changan/Deepal account. For Pakistan, both 0300 1234567 and +92 300 1234567 work as input. Enter the newest code for the method you selected.
+
+Self-hosters should update the Worker before installing a phone-enabled client. Existing email requests still work.
+
+Choose **Compact**, **Milky** or **Studio** from the car screen’s palette menu or iPhone settings. On the web and Android, use the theme selector at the top of the dashboard.
 
 > **Important:** Signing in signs out the official manufacturer app on that account because Changan permits only one active login per account. If you want both apps active, share vehicle access to a secondary Changan account and sign My Deepal in with that account.
 
