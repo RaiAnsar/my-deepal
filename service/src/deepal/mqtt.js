@@ -1,6 +1,7 @@
 'use strict';
 
 const tls = require('tls');
+const { ACCESS_TIME } = require('./condition');
 const { aesCbcEncrypt, aesCbcDecrypt } = require('./crypto');
 const { DeepalAPIError } = require('./errors');
 
@@ -590,6 +591,33 @@ function paramsFromServices(services) {
   return params;
 }
 
+const reportTimes = ['lastUpdatedTime','lastUpdatedAt','latestDate'];
+const accessGroups = [
+  ['diverWindow','passengerWindow','leftRearWindow','rightRearWindow',
+    'leftAnteriorWindowDegree','rightAnteriorWindowDegree','leftRearWindowDegree','rightRearWindowDegree'],
+  ['driverDoorLock','passengerDoorLock'],
+  ['trunk'],
+];
+const reportTime = p => p.lastUpdatedTime ?? p.lastUpdatedAt ?? p.latestDate;
+
+// Keep each group atomic. A SOC-only packet can supplement a report but
+// never supply a newer timestamp for previously collected access readings.
+function mergeCondition(partial, params) {
+  const at = reportTime(params);
+  const affected = accessGroups.filter(group => group.some(k => Object.hasOwn(params,k)));
+  if (affected.length) {
+    const replace = at != null && at === partial[ACCESS_TIME] ? affected : accessGroups;
+    for (const group of replace) for (const key of group) delete partial[key];
+    partial[ACCESS_TIME] = at ?? null;
+  }
+  if (at != null) for (const key of reportTimes) delete partial[key];
+  Object.assign(partial, params);
+  if (at == null) {
+    // Do not borrow a timestamp for an untimed group.
+    for (const group of affected) for (const key of group) delete partial[key];
+  }
+}
+
 // --- Session ----------------------------------------------------------------------
 
 /**
@@ -671,7 +699,7 @@ class S05Session {
       const params = paramsFromPayload(message.payload, this.secretKey);
       if (!Object.keys(params).length) continue;
       if (message.topic.endsWith('/properties/get/res') && Object.keys(params).length > 10) return params;
-      Object.assign(partial, params);
+      mergeCondition(partial, params);
       if (Object.keys(partial).length > 30) return partial;
     }
   }
@@ -724,5 +752,6 @@ module.exports = {
   buildPublish,
   parsePublish,
   paramsFromPayload,
+  mergeCondition,
   connackKeepalive,
 };

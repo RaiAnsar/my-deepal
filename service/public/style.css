@@ -110,6 +110,12 @@ header { margin-bottom: 12px }
 progress { width:100%; height:6px }
 #fuelBar::-webkit-progress-value { background:var(--muted) }
 #odo,#lock { font-size:.83rem }
+#protected { margin-top:12px; gap:6px; align-items:stretch }
+#protected > div { display:grid; flex:1; gap:5px; text-align:center }
+#protected > div small { font-size:.76rem }
+#protected a { flex:1; display:grid; place-items:center; text-align:center; min-height:52px; background:var(--well); border:1px solid var(--stroke); border-radius:16px; font-size:.91rem; line-height:1.2; color:var(--accent); text-decoration:none; padding:8px 6px; font-weight:650 }
+#protected a:active { background:var(--accent); color:var(--ground) }
+#controlSetup { display:block; color:var(--accent); padding:12px 0; margin-top:8px; border-top:1px solid var(--stroke) }
 #quick { margin-top:12px; gap:6px }
 #quick button,#climate .row button { flex:1; padding:9px 4px; font-size:.89rem }
 #climate .compact { font-size:0; gap:0; flex:0 0 82px }
@@ -162,3 +168,122 @@ summary small { margin-top:6px }
 .android #car:not([hidden]) ~ #status { bottom:80px }
 .android #status { bottom:10px }
 #background { color:var(--accent); padding:10px 0; display:inline-block }
+
+#timer { border-top: 1px solid var(--stroke); padding-top: 6px }
+#timerTitle { font-size: .96rem }
+#timerTitle::before { content: ""; display: inline-block; margin-right: 8px; vertical-align: -.13em;
+  border: 2px solid var(--accent); border-radius: 50%; width: 13px; height: 13px;
+  background: linear-gradient(var(--accent),var(--accent)) 6px 2px/1.5px 5px no-repeat,
+              linear-gradient(var(--accent),var(--accent)) 6px 6px/4px 1.5px no-repeat }
+#timerSummary { margin-top: 2px }
+#climate #timerAction { flex: 0 0 auto; padding-inline: 0 }
+#timerEditor { margin-top: 10px }
+#timerShortcuts { gap: 6px }
+#timerStart { max-width: 100%; box-sizing: border-box }
+
+/* The vehicle and commands stay in the same DOM across dashboard layouts. */
+#theme { margin-left:auto; flex:0 1 7.6rem; width:auto; min-width:0; font-size:.9rem; padding:8px; min-height:44px }
+header { margin-bottom:16px; flex-wrap:wrap }
+header #exit { margin:0 }
+#controlArea[data-page=climate] :is(#vehicleArea,#seats),
+#controlArea[data-page=vehicle] :is(#climate,#seats),
+#controlArea[data-page=seats] :is(#vehicleArea,#climate) { display:none }
+#combined { padding-top:12px; border-top:1px solid var(--stroke) }
+#combined b { font-size:1.25rem }
+#coverage { color:var(--muted) }
+#login .seg { margin-top:0 }
+#login .seg [aria-pressed=true] { color:var(--accent); font-weight:700 }
+:root[data-theme=compact] #car article { padding:14px; gap:10px; border-radius:16px; margin-top:10px }
+:root[data-theme=compact] .range { min-height:106px }
+:root[data-theme=compact] nav { padding:4px; border-radius:20px }
+:root[data-theme=compact] nav button { border-radius:16px }
+:root[data-theme=milky] {
+  --ink:#f5f3ff; --ground:#121322; --surface:#242439; --well:#343451; --accent:#c8baff; --muted:#c0bed6;
+  font-family:ui-rounded,"SF Pro Rounded",system-ui,sans-serif;
+  background:radial-gradient(ellipse at top left,#403058,transparent 64%),linear-gradient(150deg,var(--ground),#12202d) fixed;
+}
+[data-theme=milky] #car article, [data-theme=milky] .intro {
+  border-radius:30px; border:1px solid #d3c2ff42;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 94%,var(--accent)),var(--surface));
+  box-shadow:0 12px 35px #392e6714;
+}
+[data-theme=milky] .range { display:flex; flex-direction:column; text-align:center }
+[data-theme=milky] .range h2 { font-size:3.55rem; font-weight:700 }
+[data-theme=milky] .vehicle { width:90%; margin:-12px auto 0; filter:drop-shadow(0 14px 12px #35265c22) }
+[data-theme=milky] :is(input,select,button) { border-radius:24px }
+[data-theme=milky] nav { box-shadow:0 10px 30px #302a5333 }
+:root[data-theme=studio] {
+  color-scheme:light;
+  --ground:#fff; --surface:#fff; --accent:#007781; --well:#edf2f5;
+  --ink:#111419; --muted:#586371; --stroke:#dde5ea;
+}
+:root[data-theme=studio] button.primary { color:white }
+[data-theme=studio] #car article { padding:16px 0 24px; border:0; border-bottom:1px solid var(--stroke); border-radius:0; box-shadow:none; margin-top:0 }
+[data-theme=studio] #car .hero { background:none }
+[data-theme=studio] .range { min-height:174px; grid-template-columns:40% 60% }
+[data-theme=studio] #name { font-size:2.2rem; font-weight:780 }
+[data-theme=studio] :is(#controlPages,#energy>.seg) { background:transparent; border-radius:0; border-bottom:1px solid var(--stroke); padding:0 }
+[data-theme=studio] :is(#controlPages,#energy>.seg) button { min-height:48px; border-radius:0; font-weight:600; color:var(--muted) }
+[data-theme=studio] :is(#controlPages,#energy>.seg) [aria-pressed=true] { box-shadow:inset 0 -3px var(--accent); color:var(--accent) }
+[data-theme=studio] nav { bottom:0; width:100%; max-width:500px; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); border-radius:0; border-width:1px 0 0; box-shadow:none }
+[data-theme=studio] nav button { border-radius:0; font-size:clamp(.79rem,3.5vw,.95rem); min-width:0; overflow-wrap:anywhere; padding-inline:2px }
+[data-theme=studio] nav button[aria-pressed=true] { background:transparent; box-shadow:inset 0 3px var(--accent) }
+
+#studioBattery,.studioStep { display:none }
+[data-theme=studio] #studioBattery { display:grid; grid-template-columns:58% 42%; align-items:center; border:0; padding-bottom:6px }
+#studioBattery .vehicle { width:100%; margin:0 }
+#studioBattery b { display:block; font-size:2.7rem; letter-spacing:-.04em }
+#studioCharge { display:block; font-weight:600; margin:12px 0 4px }
+[data-theme=studio] #studioModel { font-weight:600; margin-bottom:4px }
+[data-theme=studio] #climate > .row:first-child { flex-wrap:wrap; justify-content:center }
+[data-theme=studio] #cabin { color:var(--ink); font-size:1.05rem }
+[data-theme=studio] #climate > .row:first-child::after {
+  content:""; width:100%; aspect-ratio:3; background:url(/studio-cabin.webp) center/contain no-repeat;
+}
+[data-theme=studio] #climate .row:has(#temp) { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px 6px }
+[data-theme=studio] #climate .studioStep {
+  display:block; grid-row:1; min-width:44px; font-size:1.65rem; background:transparent;
+}
+[data-theme=studio] #lowerTarget { grid-column:1/3; justify-self:end }
+[data-theme=studio] #raiseTarget { grid-column:5/7; justify-self:start }
+[data-theme=studio] #climate .compact {
+  grid-area:1/3/2/5; flex-direction:column-reverse; color:var(--muted); font-size:.8rem
+}
+[data-theme=studio] #temp {
+  appearance:none; width:100%; font-size:clamp(2rem,10vw,3rem); font-weight:700;
+  background:transparent; padding:0; text-align:center; line-height:1.1;
+}
+[data-theme=studio] :is(#heat,#cool) { grid-column:span 3; min-height:56px }
+[data-theme=studio] #heat { color:#a34d08 }
+[data-theme=studio] #cool { color:#1267bc }
+[data-theme=studio] #off { color:#b12821 }
+[data-theme=studio] #climate > .pair { grid-template-columns:2fr 1fr }
+[data-theme=studio] #seats { grid-template-columns:repeat(auto-fit,minmax(min(100%,152px),1fr)); gap:20px 12px }
+[data-theme=studio] #seats > :not(.seat) { grid-column:1/-1 }
+[data-theme=studio] #seats > h3 { display:none }
+[data-theme=studio] .seat { flex-direction:column; align-items:stretch; justify-content:start; gap:18px }
+[data-theme=studio] .seat::before {
+  content:""; height:clamp(145px,46vw,220px); background:url(/studio-seat.webp) center/contain no-repeat;
+}
+[data-theme=studio] .seat b { font-size:1.2rem }
+[data-theme=studio] .seat [role=group] { display:grid; grid-template-columns:repeat(4,1fr) }
+[data-theme=studio] .seat small { grid-column:1/-1; font-size:.94rem; font-weight:600; margin-bottom:6px }
+[data-theme=studio] .seat button { border-radius:0; padding:0; font-size:.9rem }
+[data-theme=studio] .seat button:first-of-type { border-radius:10px 0 0 10px }
+[data-theme=studio] .seat button:last-child { border-radius:0 10px 10px 0 }
+#healthWheels {
+  display:grid; position:relative; grid-template-columns:1fr 1fr; align-items:center; height:220px;
+  column-gap:100px; font-size:1.6rem;
+}
+#healthWheels > :nth-child(even) { text-align:right }
+#healthWheels::before {
+  content:""; position:absolute; left:50%; top:50%; width:200px; height:96px;
+  transform:translate(-50%,-50%) rotate(90deg); background:url(/car-top.png) center/contain no-repeat;
+}
+@media (prefers-color-scheme:light) {
+  :root[data-theme=milky] {
+    --ink:#23213b; --muted:#645e77; --accent:#5441b2; --surface:#fffeff; --well:#efedf9; --ground:#faf6f2;
+    background:linear-gradient(155deg,#e6e4ff 0%,#fff9f4 47%,#dff3fd) fixed;
+  }
+  :root[data-theme=milky] button.primary { color:white }
+}

@@ -59,9 +59,20 @@ function tire(live, rest, position) {
  * @param {object|null} input.prev  the previous state
  * @param {number} input.now        seconds
  */
-export function buildState({ live, rest, prev, now }) {
+export function buildState({ live, rest, prev, now, mqttExpected = false, receivedAt = now }) {
   const main = live || rest;
-  if (!main) return prev ? { ...prev, polledAt: now, awake: false } : null;
+  if (!main) return prev ? { ...prev, polledAt: now, awake: false, accessReportedAt: null } : null;
+
+  // A sleeping S05 may still have an older REST snapshot. Never combine
+  // access readings from that snapshot or the previous state with a live poll.
+  const at = main.accessTime;
+  // An unrelated packet may have a slightly later vehicle timestamp.
+  // A large gap means a stale group, even within the same MQTT exchange.
+  const coherent = Number.isSafeInteger(at) && Number.isSafeInteger(main.lastUpdated) &&
+    at > 0 && at <= main.lastUpdated && main.lastUpdated - at <= 20;
+  const access = (mqttExpected && !live) || (at != null && !coherent) ? null : main;
+  const accessReportedAt = access && !main.raw?.timeEstimated && coherent &&
+    main.lastUpdated <= receivedAt ? at : null;
 
   const code = chargeCode(live) ?? chargeCode(rest);
   const percent = pick(main.socPercent, prev && prev.battery.percent);
@@ -112,11 +123,14 @@ export function buildState({ live, rest, prev, now }) {
     },
     fuel: { percent: fuelPercent, rangeKm: fuelRange },
     totalRangeKm: batteryRange === null ? null : batteryRange + (fuelRange || 0),
-    locked: pick(main.locked, prev && prev.locked),
+    accessReportedAt,
+    locked: access?.locked ?? null,
     openings: {
       doors: main.doorsOpen,
-      windows: main.windowsOpen,
-      trunk: main.trunkOpen,
+      windows: access?.windowsOpen ?? null,
+      windowsUncertain: access?.windowsChecked !== true,
+      windowsConflict: access?.windowsConflict === true,
+      trunk: access?.trunkOpen ?? null,
       hood: main.hoodOpen,
     },
     climate: {

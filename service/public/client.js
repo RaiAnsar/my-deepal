@@ -20,7 +20,28 @@ for (let i = 0; i < 26*26; i++) {
   if (!names || (name && iso !== 'ZZ')) countries.push([iso,name ? name+' ('+iso+')' : iso]);
 }
 country.add(new Option('Select country',''));
-countries.sort((a,b) => a[1].localeCompare(b[1])).forEach(([iso,name]) => country.add(new Option(name,iso)));
+countries.sort((a,b) => a[1].localeCompare(b[1]));
+const search = byId('countrySearch');
+function filterCountries() {
+  const selected = country.value;
+  const query = search.value.trim().toLowerCase();
+  country.length = 1;
+  for (const [iso,name] of countries) {
+    if (iso === selected || name.toLowerCase().includes(query) || iso.toLowerCase() === query) {
+      country.add(new Option(name,iso));
+    }
+  }
+  country.value = selected;
+}
+search.oninput = () => {
+  country.value = '';
+  filterCountries();
+  if (country.options.length === 2) {
+    country.selectedIndex = 1;
+    country.onchange();
+  }
+};
+filterCountries();
 country.onchange = () => {
   if (latin.has(country.value)) gateway.value = 'release_znm';
   else if (['PK','AU'].includes(country.value)) gateway.value = 'release_ase';
@@ -75,10 +96,16 @@ async function work(action) {
   message('Connecting…');
   const controls = [...document.querySelectorAll('button')];
   controls.forEach(el => { el.disabled = true; });
+  const fields=[...document.querySelectorAll('#login input:enabled, #login select:enabled, #verify input:enabled, #theme')];
+  fields.forEach(el=>{ el.disabled=true; });
   try { await action(); }
   catch (err) { message(err.message || 'Could not connect. Check the car before retrying.', true); }
   finally {
     busy = false;
+    fields.forEach(el=>{ el.disabled=false; });
+    if (current && current.session !== 'none' && current.session !== 'ok') {
+      country.disabled = byId('gateway').disabled = true;
+    }
     controls.forEach(el => { el.disabled = false; });
     climateButtons();
   }
@@ -89,6 +116,78 @@ function form(id, action) {
     if (!busy) work(action);
   };
 }
+const localMinute = date => new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+const timerText = t => new Date(t.startAt*1000).toLocaleString(undefined,{
+  weekday:'short', month:'short',day:'numeric', hour:'numeric',minute:'2-digit',timeZoneName:'short'
+}) + ' · ' + t.tempC + '°C · ' + t.minutes + ' min';
+let timerCheck;
+function showTimer(timer) {
+  clearTimeout(timerCheck);
+  show('timer', !!timer);
+  if (!timer) return;
+  const pending = timer.status === 'scheduled';
+  text('timerTitle',({scheduled:'Scheduled start',accepted:'Start requested',skipped:'Timer skipped · Check car',
+    unconfirmed:'Start unconfirmed · Check car'})[timer.status] || 'Climate timer');
+  text('timerSummary',timer.startAt ? timerText(timer) : '');
+  text('timerAction',pending ? 'Cancel timer' : 'Set timer');
+  show('timerEditor',false);
+  byId('timerAction').setAttribute('aria-expanded','false');
+  if (!pending || sample) return;
+  // Refresh the stored report only. Never send a refresh or wake command.
+  const expected = current;
+  async function check() {
+    if (expected !== current || !token) return;
+    if (!busy && !document.hidden) {
+      try {
+        const state = await request('state');
+        if (current !== expected || !token) return;
+        if (!busy && state?.session === 'ok' && (state.climateTimer?.status !== 'scheduled' || state.climateTimer.id !== timer.id)) {
+          current.climateTimer = state.climateTimer;
+          showTimer(state.climateTimer);
+          climateReport(state);
+          return;
+        }
+      } catch { /* Keep the last confirmed plan visible. */ }
+    }
+    if (Date.now() < (timer.startAt+240)*1000) timerCheck = setTimeout(check,15000);
+    else text('timerTitle','Timer unconfirmed · Check car');
+  }
+  timerCheck = setTimeout(check,Math.max(0,(timer.startAt+5)*1000-Date.now()));
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && token && current?.climateTimer?.status === 'scheduled') showTimer(current.climateTimer);
+});
+const timerStart = byId('timerStart');
+for (let t=18;t<=32;t++) byId('timerTemp').add(new Option(t+'°C'+(t===28?' · Heat':t===20?' · Cool':''),t));
+for (let m=5;m<=60;m+=5) byId('timerLength').add(new Option(m+' min',m));
+byId('timerShortcuts').onclick = event => {
+  if (event.target.tagName==='BUTTON') timerStart.value = localMinute(new Date(Date.now()+Number(event.target.value)*60000));
+};
+byId('timerAction').onclick = () => {
+  const timer = current.climateTimer;
+  if (timer.status === 'scheduled') {
+    ask('Cancel this start?',{type:'climateTimer',enabled:false,id:timer.id});
+    return;
+  }
+  const open = byId('timerEditor').hidden;
+  show('timerEditor',open);
+  byId('timerAction').setAttribute('aria-expanded',String(open));
+  text('timerAction',open?'Close':'Set timer');
+  if (!open) return;
+  timerStart.value = localMinute(new Date(Date.now()+15*60000));
+  byId('timerTemp').value = byId('temp').value;
+  byId('timerLength').value = 15;
+};
+form('timerEditor',() => {
+  const start = new Date(timerStart.value);
+  const delay = start.getTime()-Date.now();
+  if (!valid(delay) || delay < 60000 || delay > 86400000 || localMinute(start) !== timerStart.value) {
+    throw new Error('Choose a valid start between one minute and 24 hours from now.');
+  }
+  ask('Schedule climate?',{type:'climateTimer',enabled:true,confirmed:true,startAt:start.getTime()/1000,
+    tempC:Number(byId('timerTemp').value),minutes:Number(byId('timerLength').value)});
+});
+
 function climateButtons() {
   byId('on').disabled = busy || !!climateRequest;
   byId('off').disabled = busy || climateRequest?.on === false;
@@ -136,7 +235,10 @@ function render(state) {
     climateRequest = null;
     screen('account');
     byId('gateway').value = state.region.environment;
-    byId('country').value = state.region.country;
+    search.value = '';
+    filterCountries();
+    country.value = state.region.country;
+    show('searchRow',state.session === 'none');
     byId('country').disabled = byId('gateway').disabled = state.session !== 'none';
     show('login', true);
     show('verify', false);
@@ -162,10 +264,11 @@ function render(state) {
   text('odo', 'ODO · ' + metric(state.odometerKm, ' km'));
   text('fuel', metric(state.fuel?.rangeKm, ' km'));
   text('lock', state.locked == null ? '—' : state.locked ? 'Locked' : 'Unlocked');
-  dashboard.update(state);
-  show('climate', caps?.climate === true && !!state.updatedAt);
+  show('climate', (caps?.climate === true && !!state.updatedAt) || state.climateTimer?.status === 'scheduled');
+  showTimer(state.climateTimer);
   climateReport(state);
   byId('temp').value = Math.min(32, Math.max(18, Math.round(c.targetC || 22)));
+  dashboard.update(state);
   text('reported', valid(b.limitPercent) ? 'Limit ' + b.limitPercent + '%' : 'Limit unreported');
   show('limitTime', !!b.limitReportedAt && b.limitReportedAt !== state.updatedAt);
   if (b.limitReportedAt) text('limitTime', 'Limit reported ' + new Date(b.limitReportedAt * 1000).toLocaleString());
@@ -189,7 +292,7 @@ function preview() {
   byId('token').value = '';
   sample = true;
   if (sampleHost) show('exit', false);
-  render({ session: 'ok', vehicle: { name:'Deepal S05' }, updatedAt:1, region:{environment:'release_ase',country:'PK'},
+  render({ session: 'ok', climateTimer:{status:'idle'}, vehicle: { name:'Deepal S05' }, updatedAt:1, region:{environment:'release_ase',country:'PK'},
     capabilities:{climate:true,flashHorn:true,seatHeat:{driver:true,passenger:true},seatVent:{driver:true,passenger:true},chargeSchedule:true,chargeLimit:true}, climate:{on:true,targetC:22,insideC:24},
     battery:{percent:71,rangeKm:119,chargeState:'charging_ac',limitPercent:90,schedule:{enabled:false,editable:true,revision:'demo'}},
     odometerKm:4444, fuel:{rangeKm:433,percent:51}, locked:true,
@@ -198,7 +301,7 @@ function preview() {
 function signIn() {
   dashboard.reset();
   token = binding = climateRequest = challenge = undefined;
-  byId('code').value = byId('email').value = '';
+  byId('code').value = byId('phone').value = byId('email').value = '';
   byId('consent').checked = false;
   render({session:'none',region:{environment:'release_ase',country:''}});
 }
@@ -224,24 +327,43 @@ form('tokenForm', async () => {
   byId('token').value = '';
   render(await request('state'));
 });
+let usePhone = false;
+function selectContact(sms) {
+  if (busy || challenge) return;
+  usePhone = sms;
+  for (const id of ['email','phone']) {
+    const active = id === (sms ? 'phone' : 'email');
+    byId(id + 'Mode').setAttribute('aria-pressed', String(active));
+    show(id+'Row',active);
+    byId(id).required = active;
+    byId(id).disabled = !active;
+  }
+  text('sendCode',sms ? 'Send SMS code' : 'Send email code');
+  message();
+  byId(sms ? 'phone' : 'email').focus();
+}
+byId('phoneMode').onclick = () => selectContact(true);
+byId('emailMode').onclick = () => selectContact(false);
 async function sendCode() {
   const region = { country:byId('country').value.toUpperCase(), environment:byId('gateway').value };
   if (latin.has(region.country) && region.environment !== 'release_znm') throw new Error('Select Latin America for this country.');
-  const email = byId('email').value.trim();
-  const response = await request('login/request', { email, region });
+  const field = usePhone ? 'phone' : 'email';
+  const address = byId(field).value.trim();
+  const response = await request('login/request', { [field]:address, region });
   if (!response.challenge) throw new Error('Update the Worker before continuing.');
   challenge = response.challenge;
   lastSend = Date.now();
   country.value = region.country;
   gateway.value = response.region?.environment || region.environment;
-  byId('email').value = email;
+  byId(field).value = address;
   byId('code').value = '';
-  text('destination', email + ' · ' + country.value + ' · ' + gateway.selectedOptions[0].text + '. Use only the newest code.');
+  text('destination', address + ' · ' + country.value + ' · ' + gateway.selectedOptions[0].text + '. Use only the newest code.');
   show('sample', false);
   show('login', false);
   show('verify', true);
-  message('Check your email for a one-time code.');
-  byId('code').focus();
+  message(usePhone ? 'Check your texts for a one-time code.' : 'Check your email for a one-time code.');
+  // work() restores disabled form fields after this action returns.
+  requestAnimationFrame(() => byId('code').focus());
 }
 form('login', sendCode);
 byId('resend').onclick = () => {
@@ -251,6 +373,7 @@ byId('resend').onclick = () => {
 };
 byId('change').onclick = () => {
   challenge = null;
+  show('sample',hosted && !token);
   byId('code').value = '';
   show('login',true);
   show('verify',false);
@@ -258,24 +381,46 @@ byId('change').onclick = () => {
 };
 form('verify', async () => {
   const code = byId('code').value.replace(/[\s-]/g,'');
-  if (!/^\d{4,8}$/.test(code)) throw new Error('Enter the digits from your email code.');
+  if (!/^\d{4,8}$/.test(code)) throw new Error('Enter the digits from your verification code.');
   byId('code').value = '';
   const result = await request('login/verify', {code, challenge});
-  byId('email').value = '';
+  byId('phone').value = byId('email').value = '';
   challenge = null;
+  text('destination','');
   render(hosted ? result.state : result);
 });
 function ask(prompt, body) {
-  if (sample) { message('Preview only. No command was sent.'); return; }
+  const timer = body.type === 'climateTimer';
+  if (sample && !timer) { message('Preview only. No command was sent.'); return; }
   text('send', 'Send to car');
   text('prompt', prompt);
   text('warning', body.type === 'chargeSchedule' && !body.enabled ?
     'Deleting the plan may start charging immediately.' : 'Send this request to ' + (current.vehicle?.name || 'your car') + '?');
+  if (timer) {
+    text('send',sample ? 'Preview only' : body.enabled ? 'Schedule once' : 'Cancel timer');
+    text('warning',(current.vehicle?.name || 'Your car') + ' · ' + timerText(body.enabled?body:current.climateTimer) +
+      (body.enabled ? '. Only schedule for an empty car parked outdoors, locked and powered off. Climate can start without another prompt.' :
+        '. Cancelling a timer does not stop climate already running.'));
+  } else if (body.type==='climate' && !body.on && current.climateTimer?.status==='scheduled') {
+    text('warning','This also cancels the scheduled start.');
+  }
   message();
   byId('confirm').showModal();
   byId('send').onclick = () => {
     byId('confirm').close();
+    if (sample) { message('Preview only. No command was sent.'); return; }
     work(async () => {
+      if (timer) {
+        try {
+          const reply = await request('command', body);
+          render(reply.state);
+          message(body.enabled ? 'Climate timer set.' : 'Climate timer cancelled.');
+        } catch (err) {
+          try { if (token) render(await request('state')); } catch { /* Report the original error. */ }
+          throw err;
+        }
+        return;
+      }
       message('Waiting for the car…');
       const climate = body.type === 'climate' ? { on:body.on } : null;
       const reply = await request('command', climate ? { ...body, waitSeconds:6 } : body);

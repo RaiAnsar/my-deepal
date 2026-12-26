@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildState, nextPollDelay, relativeHumidity, historyReading, fingerprint, driveSample } from '../src/state.mjs';
 import condition from '../src/deepal/condition.js';
-import { evaluate } from '../src/rules.mjs';
+import mqtt from '../src/deepal/mqtt.js';
+import { evaluate, openThings } from '../src/rules.mjs';
 import { live, rest, NOW } from './fixtures.mjs';
 
 test('a live read while AC charging', () => {
@@ -171,4 +172,92 @@ test('preserve intermediate fuel and engine changes, a refuel while parked and l
   assert.equal(lost.fuelPercent, undefined);
   assert.equal(historyReading(s, s, NOW + 240, true, NOW + 120, before, null).fuelPercent, 67);
   assert.equal(historyReading(s, s, NOW + 360, false, NOW + 240, null, null), null);
+});
+
+test('missing window or trunk feedback is unknown, a reported zero is closed',()=>{
+  const partial=condition.parseCondition({window:{windows:[0,1,null]}});
+  assert.equal(partial.trunkOpen,null);
+  assert.deepEqual(partial.windowsOpen,{frontLeft:false,frontRight:true,rearLeft:null,rearRight:null});
+  assert.equal(condition.parseCondition({door:{trunk:0}}).trunkOpen,false);
+  assert.equal(condition.parseCondition({door:{trunk:1}}).trunkOpen,true);
+});
+
+test('S05 windows need matching switch and degree for each corner, without inferred open alerts', () => {
+  const params = {lastUpdatedTime:NOW*1000, diverWindow:1, passengerWindow:'0', leftRearWindow:1, rightRearWindow:0,
+    leftAnteriorWindowDegree:12, rightAnteriorWindowDegree:'0', leftRearWindowDegree:'100', rightRearWindowDegree:0};
+  const parse = changes => condition.parseCondition(condition.normalizeS05Params({...params,...changes}));
+  assert.deepEqual(parse({}).windowsOpen, {frontLeft:true,frontRight:false,rearLeft:true,rearRight:false});
+  assert.equal(parse({}).windowsChecked,true);
+  for (const value of [null,undefined,0,'',-1,101,255,0.5,true,{},'x']) {
+    const reading = parse({leftAnteriorWindowDegree:value});
+    assert.equal(reading.windowsOpen.frontLeft,null);
+    assert.equal(reading.windowsOpen.rearLeft,true);
+    assert.equal(reading.windowsChecked,false);
+  }
+  for (const value of [null,0,2,255,-1,0.5,'invalid']) assert.equal(parse({diverWindow:value}).windowsOpen.frontLeft,null);
+  const conflict = parse({passengerWindow:1,rightRearWindow:1,leftAnteriorWindowDegree:0,leftRearWindowDegree:0});
+  assert.deepEqual(Object.values(conflict.windowsOpen), [null,null,null,null]);
+  const state = buildState({live:conflict,rest:rest(),now:NOW,mqttExpected:true});
+  assert.equal(state.openings.windowsUncertain,true);
+  assert.equal(state.openings.windowsConflict,true);
+  assert.deepEqual(openThings(state),[]);
+  assert.equal(parse({rightRearWindowDegree:10}).windowsOpen.rearRight,null);
+  assert.equal(condition.parseCondition({window:{windows:[1,1,1,1],openDegree:[20]}}).windowsOpen.frontLeft,null);
+});
+
+test('access never inherits a prior lock, synthetic time, a conflicting lock or a frozen MQTT fallback',()=>{
+  const parse = p => condition.parseCondition(condition.normalizeS05Params(p));
+  const prev = buildState({live:live(),now:NOW});
+  for (const p of [{}, {driverDoorLock:0,passengerDoorLock:1,trunk:2}, {driverDoorLock:0.2,trunk:0.3}]) {
+    const s = buildState({live:parse(p),prev,now:NOW});
+    assert.equal(s.locked,null);
+    assert.equal(s.openings.trunk,null);
+    assert.equal(s.accessReportedAt,null);
+  }
+  const fallback = buildState({live:null,rest:rest(),prev,now:NOW,mqttExpected:true});
+  assert.equal(fallback.locked,null);
+  assert.equal(fallback.openings.windows,null);
+  assert.equal(fallback.openings.windowsConflict,false);
+  const missing=parse({diverWindow:1,passengerWindow:1,leftRearWindow:1,rightRearWindow:1});
+  assert.equal(missing.windowsChecked,false);
+  assert.equal(missing.windowsConflict,false);
+  assert.deepEqual(Object.values(missing.windowsOpen),[null,null,null,null]);
+  const legacy=condition.parseCondition({window:{windows:[0,0,0,0]}});
+  assert.equal(buildState({rest:legacy,now:NOW}).openings.windowsUncertain,false);
+  assert.equal(fallback.accessReportedAt,null);
+  assert.equal(buildState({rest:rest(),now:NOW}).openings.windowsUncertain,false);
+  assert.equal(buildState({live:parse({lastUpdatedTime:(NOW+1)*1000}),now:NOW}).accessReportedAt,null);
+  assert.equal(condition.parseCondition({lastUpdatedAt:'invalid'}).lastUpdated,null);
+  assert.equal(buildState({prev,now:NOW}).accessReportedAt,null);
+});
+
+test('MQTT access groups survive unrelated fields without borrowing readings or timestamps',()=>{
+  const p = {};
+  const merge = params => mqtt.mergeCondition(p,params);
+  const report = {lastUpdatedTime:NOW,diverWindow:1,leftAnteriorWindowDegree:40,driverDoorLock:0,trunk:0};
+  merge(report);
+  merge({soc:70});
+  merge({lastUpdatedTime:NOW,vehicleTemperature:16});
+  assert.equal(p.diverWindow,1);
+  assert.equal(p.leftAnteriorWindowDegree,40);
+  assert.equal(p.driverDoorLock,0);
+  merge({lastUpdatedTime:NOW,diverWindow:1});
+  assert.equal(p.leftAnteriorWindowDegree,undefined);
+  assert.equal(p.trunk,0);
+  merge({lastUpdatedAt:NOW+1,soc:69});
+  assert.equal(p.trunk,0);
+  assert.equal(p.diverWindow,1);
+  assert.equal(p.lastUpdatedTime,undefined);
+  const read = () => condition.parseCondition(condition.normalizeS05Params(p));
+  const state = buildState({live:read(),now:NOW+2});
+  assert.equal(state.updatedAt,NOW+1);
+  assert.equal(state.accessReportedAt,NOW);
+  merge({lastUpdatedAt:NOW+25,soc:68});
+  assert.equal(buildState({live:read(),now:NOW+25}).accessReportedAt,null);
+  merge({driverDoorLock:1});
+  assert.equal(p.driverDoorLock,undefined);
+  assert.equal(p.diverWindow,undefined);
+  assert.equal(read().accessTime,null);
+  merge({trunk:1});
+  assert.equal(p.trunk,undefined);
 });

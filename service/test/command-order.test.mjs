@@ -21,7 +21,7 @@ async function loadCar(t) {
 test('a stop follows a slow start exactly once, even after the first caller returns', { skip: !mod.registerHooks }, async t => {
   const Car = await loadCar(t);
   const background = [];
-  const car = new Car({ waitUntil: task => background.push(task) }, {});
+  const car = new Car({ storage:new Map(), waitUntil: task => background.push(task) }, {});
   const sent = [];
   let release;
   const start = new Promise(resolve => { release = resolve; });

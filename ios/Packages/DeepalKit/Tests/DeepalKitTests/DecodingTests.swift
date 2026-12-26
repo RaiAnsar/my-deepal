@@ -131,6 +131,15 @@ import Testing
         #expect(!e[1].isUrgent)
     }
 
+    @Test func repeatedAlertCategoriesKeepDistinctOccurrences() {
+        let oldest = ServiceEvent(t: 100, id: "charge_started", title: "Charging started")
+        let latest = ServiceEvent(t: 300, id: "charge_started", title: "Charging resumed")
+        let stopped = ServiceEvent(t: 200, id: "charge_stopped", title: "Charging stopped")
+        let events = ServiceEvent.recentUnique([oldest, latest, stopped, latest, oldest])
+        #expect(events == [latest, stopped, oldest])
+        #expect(Set(events).count == 3)
+    }
+
     @Test func withoutAListEveryControlStaysExceptTheChargeLimit() {
         let unknown = ServiceState()
         for feature in Feature.allCases where feature != .chargeLimit { #expect(unknown.supports(feature)) }

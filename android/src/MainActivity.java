@@ -1,6 +1,7 @@
 package com.acefina.mydeepal.community;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -13,6 +14,8 @@ import java.util.Collections;
 public final class MainActivity extends Activity {
     private WebView browser;
     private FrameLayout root;
+    private VehicleControls controls;
+    private AppUpdates appUpdates;
     static final String HOSTED = "https://deepal.raiansar.workers.dev";
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -27,12 +30,15 @@ public final class MainActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
         open(HOSTED);
+        appUpdates = new AppUpdates(this);
         ReportJob.refreshIfEnabled(this);
     }
 
     private void open(String origin) {
         root.removeAllViews();
         browser = new WebView(this);
+        controls = new VehicleControls(this, () -> browser.evaluateJavascript(
+                "if (!busy && token && !sample) work(async()=>render(await request('state')));",null));
         WebSettings settings = browser.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -40,7 +46,8 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " MyDeepalAndroid/3");
+        try { settings.setUserAgentString(settings.getUserAgentString() + " MyDeepalAndroid/" + AppUpdates.installed(this)); }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
         browser.setWebViewClient(new WebViewClient() {
@@ -48,9 +55,22 @@ public final class MainActivity extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String link = request.getUrl().toString();
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect() &&
+                        link.startsWith(origin + "/controls/")) {
+                    String target = link.substring((origin + "/controls/").length());
+                    if (target.matches("(lock|unlock|openWindows|closeWindows|openTrunk|closeTrunk|setup)#[0-9a-f]{64}"))
+                        controls.start(target.split("#")[0], request.getUrl().getFragment());
+                    return true;
+                }
                 if (request.isForMainFrame() && request.hasGesture() &&
                         request.getUrl().toString().equals(origin + "/updates")) {
                     ReportJob.configure(MainActivity.this);
+                    return true;
+                }
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect() &&
+                        link.equals(origin + "/app-updates")) {
+                    appUpdates.check(true);
                     return true;
                 }
                 if (request.isForMainFrame() && request.hasGesture() &&
@@ -66,7 +86,7 @@ public final class MainActivity extends Activity {
                 String path = uri.getEncodedPath();
                 // Invalidate background access as soon as a session could rotate.
                 if (path.equals("/community/v1/logout") || path.equals("/community/v1/login/verify"))
-                    runOnUiThread(() -> ReportJob.disable(MainActivity.this));
+                    runOnUiThread(() -> { controls.cancel(); ReportJob.disable(MainActivity.this); });
                 if (!request.isForMainFrame() &&
                         path.matches("/community/v1/(state|events|history|command|login/request|login/verify|logout)")) return null;
                 String file, type;
@@ -77,7 +97,8 @@ public final class MainActivity extends Activity {
                     case "/": file="index.html"; type="text/html"; break;
                     case "/style.css": file="style.css"; type="text/css"; break;
                     case "/client.js": case "/energy.js": case "/dashboard.js": file=path.substring(1); type="text/javascript"; break;
-                    case "/icon.png": case "/car.png": file=path.substring(1); type="image/png"; break;
+                    case "/studio-cabin.webp": case "/studio-seat.webp": file=path.substring(1); type="image/webp"; break;
+                    case "/car-top.png": case "/icon.png": case "/car.png": file=path.substring(1); type="image/png"; break;
                     case "/manifest.webmanifest": file="manifest.webmanifest"; type="application/manifest+json"; break;
                     default: return blocked();
                 }
@@ -98,7 +119,39 @@ public final class MainActivity extends Activity {
                 handled -> { if (page == browser && !isDestroyed() && !"true".equals(handled)) finish(); });
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (controls != null) controls.onStart();
+        appUpdates.start();
+        handleUpdateIntent(getIntent());
+    }
+
+    @Override protected void onStop() {
+        appUpdates.stop();
+        if (controls != null) controls.onStop();
+        super.onStop();
+    }
+
+    private void handleUpdateIntent(Intent intent) {
+        if (AppUpdates.ACTION_CHECK.equals(intent.getAction())) {
+            intent.setAction(Intent.ACTION_MAIN);
+            appUpdates.check(true);
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (appUpdates.isVisible()) handleUpdateIntent(intent);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == AppUpdates.INSTALL_PERMISSION) appUpdates.permissionResult();
+    }
+
     @Override public void onDestroy() {
+        if (controls != null) controls.cancel();
         if (browser != null) { root.removeAllViews(); browser.destroy(); }
         super.onDestroy();
     }

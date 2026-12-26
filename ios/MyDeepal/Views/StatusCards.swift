@@ -42,21 +42,22 @@ struct AlertsCard: View {
     @State private var showAll = false
 
     var body: some View {
+        let events = ServiceEvent.recentUnique(model.events)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Recent alerts")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.muted)
                 Spacer(minLength: 8)
-                if model.events.count > 3 {
-                    Button(showAll ? "Show fewer" : "All \(model.events.count)") {
+                if events.count > 3 {
+                    Button(showAll ? "Show fewer" : "All \(events.count)") {
                         withAnimation(.snappy(duration: 0.25)) { showAll.toggle() }
                     }
                     .font(.footnote.weight(.semibold))
                 }
             }
 
-            if model.events.isEmpty {
+            if events.isEmpty {
                 Label(
                     model.eventsFailed ? "Could not load alerts" : "No alerts yet",
                     systemImage: model.eventsFailed ? "wifi.exclamationmark" : "bell"
@@ -64,9 +65,9 @@ struct AlertsCard: View {
                 .font(.subheadline)
                 .foregroundStyle(Theme.muted)
             } else {
-                let visible = showAll ? model.events : Array(model.events.prefix(3))
+                let visible = showAll ? events : Array(events.prefix(3))
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, event in
+                    ForEach(Array(visible.enumerated()), id: \.element) { index, event in
                         if index > 0 { HairlineDivider() }
                         HStack(alignment: .top, spacing: 10) {
                             Group {

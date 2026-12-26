@@ -27,7 +27,9 @@ struct ActionsRow: View {
     }
 
     @ViewBuilder private var tiles: some View {
-        if state.supports(.lock), state.locked != nil {
+        if model.usesSecureControls, state.supports(.lock), state.locked == nil {
+            UnknownAccessTile(model: model, title: "Doors", symbol: "lock.fill", choices: [.lock, .unlock])
+        } else if state.supports(.lock), state.locked != nil {
             if state.locked == false {
                 ActionTile(
                     title: "Lock",
@@ -57,7 +59,10 @@ struct ActionsRow: View {
         }
 
         if state.supports(.windows) {
-            if state.anyWindowOpen {
+            if model.usesSecureControls && state.windowsOpen == nil {
+                UnknownAccessTile(model: model, title: "Windows", symbol: "car.window.left",
+                                  choices: [.closeWindows, .openWindows])
+            } else if state.anyWindowOpen {
                 ActionTile(
                     title: "Windows",
                     symbol: "car.window.left",
@@ -86,7 +91,10 @@ struct ActionsRow: View {
         }
 
         if state.supports(.trunk) {
-            if state.openings?.trunk == true {
+            if model.usesSecureControls && state.openings?.trunk == nil {
+                UnknownAccessTile(model: model, title: "Trunk", symbol: "suv.side.rear.open.fill",
+                                  choices: [.closeTrunk, .openTrunk])
+            } else if state.openings?.trunk == true {
                 ActionTile(
                     title: "Trunk",
                     symbol: "suv.side.rear.open.fill",
@@ -132,6 +140,23 @@ struct ActionsRow: View {
                 Task { await model.run(.horn) }
             }
         }
+    }
+}
+
+private struct UnknownAccessTile: View {
+    let model: CarModel
+    let title: String
+    let symbol: String
+    let choices: [ProtectedAction]
+    @State private var showingChoices = false
+
+    var body: some View {
+        ActionTile(title: title, symbol: symbol, spoken: title + ", status unknown") { showingChoices = true }
+            .confirmationDialog("Status unknown. Choose an action.", isPresented: $showingChoices, titleVisibility: .visible) {
+                ForEach(choices) { action in
+                    Button(action.title) { model.controlAction = action }
+                }
+            }
     }
 }
 

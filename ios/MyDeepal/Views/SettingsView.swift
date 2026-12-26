@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var deleting = false
     @State private var signOutError: String?
     @State private var showRate = false
+    @State private var setupControls = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     private let store = AppEnvironment.store
 
@@ -33,7 +34,7 @@ struct SettingsView: View {
                         LabeledContent {
                             Text(model.energy.log.rate?.currency ?? "Set up")
                         } label: {
-                            Label("Electricity cost", systemImage: "bolt.fill")
+                            Label("Energy costs", systemImage: "bolt.fill")
                         }
                     }
                     .disabled(!model.isConfigured)
@@ -61,7 +62,17 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Theme.surface)
                 }
-                if !ConfigStore.isCommunity { pinSection }
+                if model.usesSecureControls, let flags = model.state?.secureControls,
+                   flags.lock == true || flags.windows == true || flags.trunk == true {
+                    Section {
+                        Button { setupControls = true } label: {
+                            Label("Set up control PIN", systemImage: "lock.shield")
+                        }
+                    } header: { Text("Vehicle access") } footer: {
+                        Text("Verify your Changan PIN on this phone. Face ID or Touch ID confirms each action. Change your PIN in the official app.")
+                    }
+                    .listRowBackground(Theme.surface)
+                } else if !ConfigStore.isCommunity { pinSection }
                 accountSection
                 if !ConfigStore.isCommunity { serviceSection }
                 obdSection
@@ -81,6 +92,7 @@ struct SettingsView: View {
                 .listRowBackground(Theme.surface)
 
                 Section("Appearance") {
+                    ThemePicker()
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
                     }
@@ -90,6 +102,12 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
+                    if ConfigStore.isCommunity {
+                        Link(destination: URL(string: "https://testflight.apple.com/join/qzq5k8CU")!) {
+                            Label("Check for updates in TestFlight", systemImage: "arrow.up.circle")
+                        }
+                    }
                 } header: {
                     Text("About")
                 } footer: {
@@ -110,7 +128,8 @@ struct SettingsView: View {
                 notificationStatus = await PushCoordinator.authorizationText()
                 if model.settings == nil { await model.loadSettings() }
             }
-            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy) }
+            .sheet(isPresented: $setupControls) { ControlSheet(model: model, action: .setup).appAppearance() }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy, state: model.state) }
             .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         }
     }

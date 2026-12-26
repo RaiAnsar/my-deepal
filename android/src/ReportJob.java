@@ -24,13 +24,13 @@ public final class ReportJob extends JobService {
     private static final String CHANNEL="car-reports",ORIGIN=MainActivity.HOSTED;
     private final Set<JobParameters> running=new HashSet<>();
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("reports",MODE_PRIVATE);}
-    private static String cookie(){
+    static String cookie(){
         String all=CookieManager.getInstance().getCookie(ORIGIN+"/");
         if (all!=null) for (String part:all.split("; *"))
             if (part.matches("__Host-mydeepal=[a-f0-9]{64}[.][a-f0-9]{64}")) return part;
         return "";
     }
-    private static String view(String cookie) {
+    static String view(String cookie) {
         if (cookie.isEmpty()) return "";
         try {
             String grant=cookie.substring(cookie.indexOf('=')+1);
