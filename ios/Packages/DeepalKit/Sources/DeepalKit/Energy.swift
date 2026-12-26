@@ -111,7 +111,8 @@ public extension ElectricityRate {
     }
 }
 
-/// Published pack and tank sizes to start from. Markets and model years differ, so owners can still edit them.
+/// Brochure pack and tank sizes to start from. They are unverified and may be gross rather than usable capacity,
+/// so the app labels them as estimates and owners can edit them.
 public struct VehiclePreset: Identifiable, Equatable, Sendable {
     public let series: String
     public let petrol: Bool
@@ -131,11 +132,12 @@ public struct VehiclePreset: Identifiable, Equatable, Sendable {
         VehiclePreset(series: "L07", petrol: true, capacity: 35.07, tank: nil),
     ]
 
-    /// Only the reported series when it is listed, otherwise every model.
-    public static func suggestions(series: String?) -> [VehiclePreset] {
+    /// Only the reported series when it is listed, otherwise every model. A known powertrain also filters the list,
+    /// which can leave it empty. A nil `petrol` means the car has not reported its powertrain.
+    public static func suggestions(series: String?, petrol: Bool?) -> [VehiclePreset] {
         let name = series?.uppercased() ?? ""
         let matches = all.filter { name.contains($0.series) }
-        return matches.isEmpty ? all : matches
+        return (matches.isEmpty ? all : matches).filter { petrol == nil || $0.petrol == petrol }
     }
 }
 
