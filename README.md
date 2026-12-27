@@ -1,58 +1,118 @@
 # My Deepal
 
-An independent companion for **Deepal / Changan** vehicles. [Get the Android APK or open the web app](https://acefina.com/apps/my-deepal). Choose your account region, enter your email and confirm your code. Self-hosting is optional. The native iPhone app includes widgets, Live Activities and Siri Shortcuts. Android includes Energy, read-only Bluetooth diagnostics, a widget and optional periodic alert checks. The mobile web dashboard also tracks energy. The reference vehicle is a Deepal S05 REEV in Pakistan.
+Check your Deepal’s range, warm the cabin, follow a charge and see what each drive cost in electricity and petrol. My Deepal is an independent companion for Deepal and Changan owners, with native apps for **iPhone** and **Android** and a [web dashboard](https://deepal.raiansar.workers.dev/).
+
+**[Join TestFlight](https://testflight.apple.com/join/qzq5k8CU)** · **[Download Android APK](https://acefina.com/apps/my-deepal/android/apk)** · [Setup guide](docs/COMMUNITY.md) · [Screenshots](docs/screenshots/README.md) · [Self-hosting](#quick-start-self-hosting)
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="iPhone dashboard with Start and Stop controls" width="260" />
+  <a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" width="244" alt="iPhone Compact dashboard, parked with 764 km of range and quick controls" /></a>
   &nbsp;&nbsp;
-  <img src="docs/screenshots/charging-management.png" alt="Charge limit and scheduled charging" width="260" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/energy.png" alt="Energy use and estimated cost by day" width="260" />
+  <a href="docs/screenshots/android.png"><img src="docs/screenshots/android.png" width="239" alt="Android Compact dashboard, charging on AC at 71% with 552 km of range" /></a>
 </p>
 
-See the [Android and iPhone community beta guide](docs/COMMUNITY.md) for APK access, Safari installation, account regions, pairing and supported charging controls.
+<p align="center"><em>Compact on iPhone and Android · Sample vehicles · <a href="docs/screenshots/README.md">View all three themes and the full gallery</a></em></p>
 
-## Native iPhone highlights
+## Hosted beta
 
-- **Vehicle dashboard** — See total range, lock status, odometer, electric and petrol range, charge current and ETA next to an S05 illustration that reflects reported openings. Tap **Tires** for wheel pressures and the roof lock control. Low pressure brings this view up automatically.
-- **Energy** — Explore individual drives and charging visits, daily and weekly totals, distance and estimated electricity costs in your currency. Review likely EV drives and possible refuels. Tap a drive to correct its mode. Tap the odometer or gauges on the dashboard to jump to the log.
-- **Remote Controls** — Lock/unlock, windows, trunk, flash headlights, sound horn, cabin climate (with custom Heat/Cool presets and target temperature stepper), driver & passenger seat heating/ventilation, and steering wheel heating (dynamically filtered by your car's reported capability list).
-- **Charging** — Open **Energy → Charging** to view the reported limit and charging window. Controls depend on the vehicle and gateway. Check the next report after changing a setting.
-- **Home Screen, Lock Screen & Mac Desktop Widgets** — Small Home Screen widget (automatically available on macOS via iPhone Continuity Widgets), Lock Screen circular/rectangular/inline widgets, and a **Charging Live Activity** with Dynamic Island progress.
-- **Siri & Shortcuts** — Built-in App Intents for heating/cooling the cabin, locking/unlocking, closing windows, checking battery/lock status, and finding your car.
-- **Proactive Push Alerts** — A Cloudflare Durable Object for each owner monitors the car and sends APNs alerts for charging started/completed/interrupted, left unlocked/open past grace period, low tire pressure, warning lights, low battery/fuel, low key-fob battery, and cabin ready.
-- **OBD Diagnostics (iPhone)** shows drive battery charge, 12 V readings, fault codes, range extender data and trip estimates over Bluetooth LE. Set battery size in Energy for an estimate of remaining kWh. The app labels saved readings with their time and stops polling after three minutes parked.
-- **Scan S05 battery** runs once on request while connected, powered and stationary. This experimental [community profile](https://github.com/iternio/ev-obd-pids/tree/1cb4f34b1d50208d99de5a0d019667a5340f9f25/deepal/s05) can show pack voltage, current, power, temperature range and the lowest and highest cell voltages on compatible cars. The pack health formula is unverified. Individual cell health is unavailable. Some S05 variants return only standard OBD readings. Forgetting the dongle clears the saved charge and pack scan.
-  - The command list is read-only. It includes adapter setup, service 01, three fault-code reads and eight fixed service 22 battery reads. The app never clears codes. The standard FFF0 dongle has been tested on an S05 REEV. The additional [vLinker BLE interface](https://buildforpeople.dev/docs/opencarmind/hardware/adapters.html) is untested on hardware.
-- **Sleep-Safe Polling** — Normal background reads never wake a sleeping car; manual wake is rate-limited to once every 5 minutes.
-- **Adaptive Light & Dark Mode** — Follows iPhone appearance by default (`Match iPhone`), with explicit `Light` and `Dark` overrides in Settings and full Dynamic Type / VoiceOver support.
+| Platform | Get the app | Updates |
+| --- | --- | --- |
+| iPhone · iOS 26+ | [Open the public invitation](https://testflight.apple.com/join/qzq5k8CU) on your iPhone. If you just installed TestFlight, open the link again and tap **Accept → Install**. | Open TestFlight → My Deepal → **Update**. |
+| Android 10+ | [Latest signed APK](https://acefina.com/apps/my-deepal/android/apk) · [SHA-256](https://acefina.com/apps/my-deepal/android/checksum) | Open **Settings → Check for updates**. Android asks you to confirm installation. |
+| Browser | [Open the dashboard](https://deepal.raiansar.workers.dev/). In Safari, use **Share → Add to Home Screen**. | Reload the page. |
+
+**First visit?** Choose **Explore a sample car** to try the app without signing in or sending commands. Reopen **Settings → Quick tour** in either native app for a walkthrough. To [pair your car](docs/COMMUNITY.md#pair-your-car), link it in the official app first, then use the registered country, server and email or phone number. A new sign-in can end your earlier session, including in the official app.
+
+**Updating?** Install over the existing app on the same phone to keep Energy history. Avoid uninstalling, clearing storage or choosing **Sign out and delete data**. [How Android transfers older logs](docs/COMMUNITY.md#app-updates)
+
+> The screenshots and features here cover **iPhone build 25** and **[Android beta 13](https://github.com/RaiAnsar/my-deepal/releases/tag/v1.0.0-beta.13)**. The source on `main` predates these releases and still contains the Android beta 3 WebView client. Use the downloads above for the native dashboard.
+
+## Find your way around
+
+Choose a theme in **Settings → Appearance** or use the palette on iPhone. Both apps offer **Original** and **Touring** app icons. iPhone also supports Dynamic Type, VoiceOver and light or dark appearance.
+
+| Theme | Where to look |
+| --- | --- |
+| [Compact](docs/screenshots/dark.png) | The car sits over a mountain scene. Tap the tire icon for each wheel, expand the shortcut row for more actions, or open **Temperature**, **Energy** or the charging row. |
+| [Milky](docs/screenshots/light.png) | A light dashboard with lavender accents puts vehicle status, range and charging together on the Car tab. |
+| [Studio](docs/screenshots/studio.png) | A white and teal layout separates **Home**, **Controls**, **Energy** and **Health**. Open Health for diagnostics. |
+
+The **S05 range extender in Pakistan** is the reference vehicle. Available readings and actions depend on the car, account, region and gateway. Other models and markets still need owner testing.
+
+### Vehicle status and controls
+
+- **Car** shows the last report time, lock state, openings, odometer, tire pressures, warnings and range. Battery-only mode hides the fuel display. Set **Powertrain** in iPhone Settings or Android **Energy → Rates and capacity** if automatic detection needs help.
+- **Doors, windows and trunk** offer explicit open/close or lock/unlock actions where supported. The hosted native apps use your existing control PIN for setup and biometrics for each protected action. [How vehicle access works](docs/COMMUNITY.md#vehicle-access)
+- **Find car, lights and horn** help locate the vehicle. **Climate** offers heat and cool presets, a target temperature, Start, Apply and Stop. Set a [one-time cabin timer](docs/COMMUNITY.md#one-time-cabin-timer) or use seat heating, ventilation and steering wheel heat on equipped cars. Cabin humidity and outdoor temperature appear when available.
+- **Charging** shows battery level, AC or DC, current and estimated time remaining when reported. Preview the energy and cost of a target percentage. Supported cars can also accept a charge limit or a schedule. For immediate charge start/stop or current adjustment, use the car or the official app where available. [Charging guide](docs/COMMUNITY.md#charging-and-climate)
+
+**Check the vehicle report time.** A successful refresh can return the same old reading. Treat an unknown lock state as unconfirmed. After sending a command, check a newer report or the car itself before repeating it. A request acknowledgement alone cannot confirm what changed. The [support report](docs/COMMUNITY.md#vehicle-support) helps distinguish delayed readings from failed requests.
+
+<p align="center">
+  <a href="docs/screenshots/controls.png"><img src="docs/screenshots/controls.png" width="190" alt="Studio climate controls on iPhone with a cabin timer" /></a>
+  <a href="docs/screenshots/android-energy.png"><img src="docs/screenshots/android-energy.png" width="186" alt="Android Energy showing battery use and petrol cost for the same day" /></a>
+  <a href="docs/screenshots/charging-management.png"><img src="docs/screenshots/charging-management.png" width="190" alt="iPhone charge target and estimate on a sample vehicle that supports limits" /></a>
+</p>
+
+## Energy and mileage
+
+Compare **Drives**, **EV only** and **Charging** by day or week. Enter usable battery capacity, tank size where applicable, currency and prices in the iPhone Energy sliders or Android **Rates and capacity**. A blank price leaves that cost unknown. Zero means free.
+
+- **Mixed drives** combine estimated net battery use at the standard electricity rate with estimated petrol use. In the [Android example](docs/screenshots/android-energy.png), 7 kWh cost PKR 350 and 1.25 L cost PKR 351, for an estimated **PKR 701**. Partial readings can leave costs unaccounted for.
+- **Charging and refuelling** record purchases separately. Set AC, DC and petrol rates. Edit a single charge or possible refuel from its details, using **Review sessions** on Android. The averages weight each priced purchase by estimated kWh or litres. Adding purchases to driving costs would count the same energy twice.
+- **History stays on the phone.** On iPhone, tap the odometer on Car to jump to the log. Tap a drive to review the readings or change its label. The choice stays with that car on this device.
+
+<details>
+<summary>How the app estimates EV use, charging type, refuels and missing distance</summary>
+
+The apps use the reported AC/DC type first. With no type, a gain of at least two percentage points over at least five minutes averaging over 10 kW of stored power is **Likely DC**. Fast AC can also cross that threshold. Other unidentified visits use the standard rate. Conflicting types need a manual price. Previously priced purchases keep their rates when defaults change in the same currency. Changing currency does not convert amounts.
+
+- **Drives** include unplugged power-on sessions. A stationary session can appear here. **EV only** includes drives you confirm and those labeled **Likely EV**. Open a drive to see the fuel gauge and choose **Automatic**, **EV only** or **Used fuel**. Your choice takes priority on this phone.
+- **Likely EV** requires distance traveled, a net battery drop, steady fuel across fresh unplugged reports no more than ten minutes apart and no reported engine activity. A small amount of petrol use can escape detection. Long gaps and older history without fuel readings need manual confirmation.
+- **Possible refuel** marks a rise of at least five percentage points. Several increases at the same stop or within 200 metres within ten minutes can count as one refill. The time shown is when the increase was detected. The estimated gauge drop plus possible refills is converted to litres using the configured tank capacity and to cost using the selected fuel price. A refill or charge entirely between reports may be missed.
+- **Recovered drives** appear when the odometer advances between two valid reports outside a recorded drive, with no active charging at either reading. The app counts the distance once on the date of the later report. A battery drop gives a net estimate for that interval, which may include several trips or parked use. If the battery gauge stays level or rises, battery use is unknown. Fresh fuel readings can still provide a petrol estimate when the car was unplugged at both ends and the fuel gauge did not rise. Check the readings in the drive details and mark **EV only** if the engine stayed off throughout. If new reports replace a gap, check the new entries before marking them.
+- **Charging** groups readings while plugged in. A pause during a visit stays with that charge. The net battery increase and the net decrease on drives are separate views of energy and are never added together.
+- A ten-point drop on a 20 kWh usable pack gives an estimated 2 kWh. Multiplying by the selected price gives the estimated electricity cost. Drive totals sum each visit’s net battery drop after observed battery gains and add the estimated petrol cost. Battery energy carried between visits can affect the estimate. Observed battery drops and gains show sampled battery activity, which may include engine charging and regeneration. Costs are approximate and exclude charging losses and fees. Percentage changes can miss small trips, especially between polls. Day boundaries use the phone’s calendar. Observed changes across midnight are apportioned by time. Visit details show the full session.
+- The iPhone merges up to 400 recent history entries per refresh and keeps up to 180 days locally per service URL, including across app token changes. Long gaps during activity split the log. Partial visits show observed readings only. Period mileage starts with the first available reading and needs two readings. On older Workers only phone observations provide mileage. The Worker saves odometer, fresh fuel percentage, vehicle report time and engine status when available. During powered, unplugged sessions it keeps fuel and engine changes and samples steady fuel at the first regular poll after five minutes. These extra readings can shorten the time covered by 400 entries. Neither fetching history nor changing the price wakes the vehicle.
+
+</details>
+
+## Widgets, alerts and diagnostics
+
+| | iPhone | Android |
+| --- | --- | --- |
+| At a glance | Home Screen and Lock Screen widgets, also available on Mac through Continuity | Home screen widget with optional background checks |
+| While charging | Live Activity on the Lock Screen and, on supported phones, Dynamic Island | Quiet charging notification and a Live Update chip on eligible Android 16 devices |
+| Alerts | Apple push notifications | Opt-in background alerts and update notifications |
+| Shortcuts | Siri can check charge and lock status, find the car and request heating or cooling | Expand the dashboard shortcut row for lights, horn and Find car |
+
+Recent alerts cover charging starts, completions and interruptions, a car left open or unlocked, low battery or fuel, tire pressure, warning lights, key-fob battery and cabin readiness when reported. Background checks read saved reports and leave the car asleep. Refresh timing depends on the phone and the vehicle’s last report. [Widget setup](docs/COMMUNITY.md#app-icon-and-charging-updates)
+
+**Read-only Bluetooth diagnostics** use a compatible ELM327 Bluetooth LE adapter. Open **Diagnostics** or **Health** in Studio for available battery readings and fault codes. The app never clears codes. [See the sample scan](docs/screenshots/diagnostics.png)
+
+<details>
+<summary>iPhone readings, adapters and experimental S05 pack data</summary>
+
+The iPhone also shows 12 V readings, range extender data and trip estimates when available. Set the battery size in Energy to estimate remaining kWh. Saved readings show their capture time. Polling stops after three minutes parked.
+
+Choose **Scan S05 battery** while connected, powered and stationary for a single read. The experimental [community profile](https://github.com/iternio/ev-obd-pids/tree/1cb4f34b1d50208d99de5a0d019667a5340f9f25/deepal/s05) can show pack voltage, current, power, temperature range and cell voltage extremes. Pack health remains unverified and individual cell health is unavailable. Some variants return only standard readings. Forgetting the adapter clears the saved charge and pack scan.
+
+The command list covers adapter setup, service 01, three fault-code reads and eight fixed service 22 battery reads. The standard FFF0 adapter has been tested on an S05 REEV. The additional [vLinker BLE interface](https://buildforpeople.dev/docs/opencarmind/hardware/adapters.html) still needs hardware testing.
+
+</details>
 
 ## Architecture
 
-```
-┌─────────────────────────┐          Bearer token          ┌──────────────────────────────────┐
-│  My Deepal iOS App      │ ◄────────────────────────────► │  Cloudflare Worker +             │
-│  • SwiftUI + DeepalKit  │         HTTPS / JSON           │  Durable Object (`service/`)     │
-│  • Widgets & Live Act.  │ ◄─────── APNs Push ─────────── │  • Owns the single Changan login │
-│  • Siri App Intents     │                                │  • Adaptive MQTT/REST polling    │
-└─────────────────────────┘                                │  • Alert rules & signed commands │
-                                                           └────────────────┬─────────────────┘
-                                                                            │ REST + MQTT 5
-                                                                            ▼
-                                                           ┌──────────────────────────────────┐
-                                                           │  Changan / Deepal Cloud          │
-                                                           └──────────────────────────────────┘
-```
+The native apps and web dashboard use a Cloudflare Worker. A Durable Object manages each hosted account’s Changan session, reads reports over REST and MQTT, runs alert rules and relays approved commands. It can push iPhone alerts and charging updates through APNs. Energy history, personal prices and Bluetooth readings stay on the user’s device. See [privacy and sign-out](docs/COMMUNITY.md#privacy-and-sign-out).
 
 ### Why a Cloudflare Durable Object?
 
-Changan accounts allow **one active session at a time** — tokens expire hourly, and signing in from a second client logs the first one out. A single Durable Object owns and refreshes the session, keeps polling cleanly in the background, stores your 6-digit control PIN encrypted in Worker storage (never on the phone), and exposes a simple bearer-token API to your iOS app, widgets, and Siri intents.
+Changan allows one active session per account. The Worker can refresh that session and serve the same saved report to the app, widgets and shortcuts without each client signing in separately. A new hosted login replaces the previous one.
 
 ## Repository Layout
 
 ```
 .
-├── android/                # Android dashboard wrapper and APK build script
+├── android/                # Earlier Android WebView app and APK build script
 ├── service/                # Cloudflare Worker + Durable Object (Node.js / ESM)
 │   ├── src/                # HTTP API, Durable Object, alert rules, APNs, Live Activities
 │   ├── src/deepal/         # Changan REST & MQTT 5 client (MIT, from homey-deepal)
@@ -70,11 +130,9 @@ Changan accounts allow **one active session at a time** — tokens expire hourly
 └── DESIGN.md               # iOS design system tokens & asset provenance
 ```
 
-## Hosted beta
-
-The public Android app, Safari dashboard and native iOS Release build share one service with separate account storage. Each verified account can link one vehicle. The service accepts only the latest sign-in. Read the [community guide](docs/COMMUNITY.md) for privacy, deletion and supported controls. Control PINs and PIN-based commands are available only in private installations.
-
 ## Quick Start (Self-Hosting)
+
+These steps use the version in this checkout. The private Worker supports a browser and an iPhone Debug build. The [Android build notes](docs/COMMUNITY.md#building-the-android-client) describe the older client in this tree.
 
 ### Prerequisites
 
@@ -91,7 +149,7 @@ cp -n wrangler.example.jsonc wrangler.jsonc
 npx wrangler login
 ```
 
-Edit `service/wrangler.jsonc` with your vehicle's sales `COUNTRY` code (e.g. `NO`, `AU`, `TH`, `PK`, `GB`) and gateway `ENVIRONMENT` (`release_eu`, `release_ase`, etc.), then set your app bearer token and deploy:
+Edit `service/wrangler.jsonc` with your vehicle's sales `COUNTRY` code (e.g. `NO`, `AU`, `TH`, `PK`, `GB`) and gateway `ENVIRONMENT` (`release_eu`, `release_ase`, etc.), then set your app bearer token and deploy.
 
 ```bash
 # Generate a strong random token and save it as a Worker secret
@@ -102,11 +160,11 @@ npx wrangler secret put APP_TOKEN
 npx wrangler deploy
 ```
 
-Android and Safari users can now [connect to the Worker](docs/COMMUNITY.md#pair-your-car). Keep the Worker address and access token private. Update an existing Worker before updating the phone app so the phone can verify climate changes.
+Open your Worker URL in a browser for the private dashboard. Keep the Worker address and access token private. Update an existing Worker before updating the phone app so the phone can verify climate changes.
 
 #### Optional push notifications and charging Live Activities
 
-Create an APNs `.p8` key in the Apple Developer portal, then store the four APNs secrets on your Worker:
+Create an APNs `.p8` key in the Apple Developer portal, then store the four APNs secrets on your Worker.
 
 ```bash
 npx wrangler secret put APNS_KEY < AuthKey_XXXXXXXXXX.p8
@@ -120,11 +178,11 @@ For separate development and production keys, use the production topic key above
 ### 2. Build the iOS App (`ios/`)
 
 ```bash
-cd ios
+cd ios  # From the repository root
 cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig
 ```
 
-Fill in `ios/Config/Secrets.xcconfig` (this file is gitignored):
+Fill in `ios/Config/Secrets.xcconfig`. Git ignores this file.
 
 ```xcconfig
 BUNDLE_ID_PREFIX = com.yourname
@@ -133,7 +191,7 @@ SERVICE_URL = https:/$()/my-deepal.your-subdomain.workers.dev
 APP_TOKEN = paste-the-app-token-here
 ```
 
-Generate the Xcode project and open it:
+Generate the Xcode project and open it in Xcode.
 
 ```bash
 xcodegen generate
@@ -142,31 +200,15 @@ open MyDeepal.xcodeproj
 
 Select your iPhone as the destination in Xcode and run the **Debug** configuration (`⌘R`). The **Release** configuration uses `Config/Distribution.xcconfig` for the public hosted beta and ignores private overrides and build tokens.
 
-> **Offline UI Preview (No Car Required):** In Xcode, edit the `MyDeepal` scheme and add `-fixture` to *Arguments Passed On Launch* to run the full UI offline with sample vehicle data. Optional variants: `-fixtureVariant parked`, `-fixtureVariant alarm`, `-fixtureVariant stale`.
+> **Offline preview** — In Xcode, edit the `MyDeepal` scheme and add `-fixture` to *Arguments Passed On Launch* to run the full UI offline with sample vehicle data. Try `-fixtureVariant parked`, `-fixtureVariant alarm`, `-fixtureVariant stale`.
 
 ### 3. Sign In Once
 
-Open **My Deepal** on your iPhone, tap **Sign in**, choose the account gateway and sales country, then enter the email address registered on your Changan/Deepal account to receive a one-time code.
+Open **My Deepal** in the private iPhone build. Choose the gateway and sales country for your account and enter the registered email address. Confirm the latest email code. Signing in may end another Changan session. If supported, use a separate account with shared vehicle access.
 
-> **Important:** Signing in signs out the official manufacturer app on that account because Changan permits only one active login per account. If you want both apps active, share vehicle access to a secondary Changan account and sign My Deepal in with that account.
+On a private installation, save your 6-digit remote-control PIN under **Settings → Control PIN**. The private service verifies it and keeps it in your Durable Object. The hosted app uses a different [vehicle access flow](docs/COMMUNITY.md#vehicle-access).
 
-To enable lock/unlock, windows, and trunk controls, save your 6-digit remote-control PIN once under **Settings → Control PIN** (verified against the car and stored only in your Durable Object).
-
-## Energy and mileage
-
-Open **Energy** or tap the odometer on **Car**. Choose **Day** or **Week**, then tap the date to browse the calendar. Tap a bar to see that day's visits. **Settings → Electricity cost** and the sliders on **Energy** open the same editor. Enter the usable battery capacity in kWh and select a currency. A blank price leaves costs unset. Zero means free electricity. Changing the tariff recalculates every estimate at the new rate without converting currencies.
-
-- **Drives** include unplugged power-on sessions. A stationary session can appear here. **EV only** includes drives you confirm and those labeled **Likely EV**. Open a drive to see the fuel gauge and choose **Automatic**, **EV only** or **Used fuel**. Your choice takes priority on this phone.
-- **Likely EV** requires distance traveled, a net battery drop, steady fuel across fresh unplugged reports no more than ten minutes apart and no reported engine activity. A small amount of petrol use can escape detection. Long gaps and older history without fuel readings need manual confirmation.
-- **Possible refuel** marks a rise of at least five percentage points. Several increases at the same stop within ten minutes can count as one refill. The time shown is when the increase was detected. The gauge cannot tell us the number of litres or cost. A refill or charge entirely between reports may be missed.
-- **Recovered drives** appear when the odometer advances between two valid reports outside a recorded drive, with no active charging at either reading. The app counts the distance once on the date of the later report. A battery drop gives a net estimate for that interval, which may include several trips or parked use. If the gauge stays level or rises, only distance is available. Check the readings in the drive details and mark **EV only** if the engine stayed off throughout. If new reports replace a gap, check the new entries before marking them.
-- **Charging** groups readings while plugged in. A pause during a visit stays with that charge. The net battery increase and the net decrease on drives are separate views of energy and are never added together.
-- A ten-point drop on a 20 kWh usable pack gives an estimated 2 kWh. Multiplying by the selected price gives the estimated electricity cost. These estimates exclude charging losses, fees and petrol. Percentage changes can miss small trips, especially between polls. Day boundaries use the phone’s calendar. Observed changes across midnight are apportioned by time. Visit details show the full session.
-- The iPhone merges up to 400 recent history entries per refresh and keeps up to 180 days locally per service URL, including across app token changes. Long gaps during activity split the log. Partial visits show observed readings only. Period mileage starts with the first available reading and needs two readings. On older Workers only phone observations provide mileage. The Worker saves odometer, fresh fuel percentage, vehicle report time and engine status when available. During powered, unplugged sessions it keeps fuel and engine changes and samples steady fuel at the first regular poll after five minutes. These extra readings can shorten the time covered by 400 entries. Neither fetching history nor changing the price wakes the vehicle.
-
-See the [EV-only view](docs/screenshots/ev.png), [charging log](docs/screenshots/charges.png), [price editor](docs/screenshots/rate.png) and [low tire warning](docs/screenshots/alarm-dark.png) with sample data.
-
-For the offline demo, launch with `-fixture -fixtureTab energy`. Add `-fixtureCharges`, `-fixtureEV`, `-fixtureDay`, `-fixtureRate`, `-fixtureVariant recovered`, `-fixtureVariant fuel` or `-fixtureVariant unpriced` to inspect a particular state. Prices, capacities and drives in fixtures are examples.
+For the offline demo, launch with `-fixture -fixtureTab energy`. Add `-fixtureCharges`, `-fixtureEV`, `-fixtureDay`, `-fixtureRate`, `-fixtureVariant recovered` or `-fixtureVariant fuel` to inspect a particular state. Prices, capacities and drives in fixtures are examples.
 
 ## Read-only Android head-unit summary
 
@@ -186,9 +228,9 @@ python3 -m unittest discover -s adb
 ## Security Notes
 
 - **Never commit** `ios/Config/Secrets.xcconfig`, `service/wrangler.jsonc` (if it contains your account ID), `.p8` push keys, or session files. All of these are listed in `.gitignore`.
-- The static dashboard and `GET /v1/health` are public. Every other API route requires `Authorization: Bearer <APP_TOKEN>` verified with constant-time SHA-256 comparison (`crypto.subtle.timingSafeEqual`).
+- The static dashboard and `GET /v1/health` are public. Protected private `/v1` requests require `Authorization: Bearer <APP_TOKEN>` verified with constant-time SHA-256 comparison (`crypto.subtle.timingSafeEqual`).
 - A native build made with your personal service URL and app token contains both values. Keep it private. Distribute only builds with those settings blank.
-- Your Changan OAuth tokens, signing keys, and 6-digit vehicle control PIN remain inside your own Cloudflare Durable Object and are never embedded in the iOS app binary.
+- Private deployments can store Changan credentials and the control PIN in your own Durable Object. Never put them in a mobile build. For community controls, follow the [setup and privacy guide](docs/COMMUNITY.md#vehicle-access).
 
 ## Disclaimer & Credits
 
