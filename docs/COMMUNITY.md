@@ -108,4 +108,6 @@ The Android app uses native Java screens and an HTTPS client for the hosted Work
 
 Install JDK 21, Android platform 37.0 and build tools 36.1.0. Set `ANDROID_HOME` if the SDK is outside the standard macOS location. Set `DEEPAL_KEYS` to a private directory outside the checkout containing a signing keystore named `release.jks` with alias `deepal` and the matching password in a permissions-restricted file called `password`. Use the same key for updates. Run `./android/build.sh`. The APK and SHA256SUMS are written to `android/build/`.
 
+For a public update, use the [beta release command](RELEASING.md). It builds the signed APK and checksum from the scanned source and creates the matching GitHub tag before uploading either file.
+
 To roll back a Worker update, use `npx wrangler rollback <previous-version-id>` in the service directory. A rollback does not reverse a command already sent to the car.

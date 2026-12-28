@@ -216,6 +216,10 @@ With the vehicle parked and an already authorized ADB connection, run `python3 a
 
 Each run creates a private folder in `dumps/` with `SUMMARY.txt` and `snapshot.json`. Use `python3 adb/snapshot.py --compare dumps/<previous>/snapshot.json` to see changes to Android version, build, display, available memory and storage. A partial report exits with code 2. The summary omits device serials, addresses, app lists, raw logs, settings and screenshots.
 
+## Publishing a beta
+
+See the [beta release guide](docs/RELEASING.md) for the pre-push privacy checks, Android releases, iOS archives and matching source tags.
+
 ## Running Tests
 
 ```bash
