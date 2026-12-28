@@ -1,7 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.acefina.mydeepal.community" android:versionCode="3" android:versionName="1.0-beta3">
+    package="com.acefina.mydeepal.community" android:versionCode="13" android:versionName="1.0-beta13">
+    <queries>
+        <package android:name="com.changan.auto"/>
+    </queries>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
@@ -9,24 +15,37 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <application android:label="My Deepal" android:icon="@drawable/icon"
+    <application android:name=".NativeSession" android:label="My Deepal" android:icon="@drawable/icon"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <service android:name=".ReportJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".UpdateJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <provider android:name=".UpdateFileProvider" android:authorities="com.acefina.mydeepal.community.update"
+            android:exported="false" android:grantUriPermissions="true"/>
         <receiver android:name=".CarWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
         </receiver>
         <activity android:name=".DiagnosticsActivity" android:exported="false"
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|uiMode|keyboardHidden"/>
-        <activity android:name=".MainActivity" android:exported="true"
+        <activity android:name=".DashboardActivity" android:exported="false"
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|keyboardHidden"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"/>
+        <activity-alias android:name=".MainActivity" android:targetActivity=".DashboardActivity"
+            android:icon="@drawable/icon" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".TouringLauncher" android:targetActivity=".DashboardActivity"
+            android:icon="@drawable/touring" android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

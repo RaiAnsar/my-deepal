@@ -1,18 +1,55 @@
+import { loginContact, sendLoginCode, verifyLoginCode } from './login-contact.mjs';
 // One Durable Object per account: owns the Changan session, the car's last state, alert memory, devices and settings.
 
+import { timerView, schedulePoll, editTimer, cancelPending, claimTimer, pollAlarm, endTimerSession } from './climate-timer.mjs';
 import * as hosted from './hosted.mjs';
+import { recentChecks, sourceResult, supportReport, recordControl, controlOutcome } from './support-report.mjs';
+import { saveSignInFailure, readSignInFailure } from './signin-support.mjs';
 import { regionOf, loginRegion, checkChallenge } from './region.mjs';
 import { planChange, climateSettings, climateReceipt } from './charging.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import DeepalClient from './deepal/DeepalClient.js';
-import { buildState, nextPollDelay, fingerprint, historyReading, driveSample } from './state.mjs';
+import { resolveReadings, liveBaseline, nextPollDelay, fingerprint, historyReading, driveSample, hasFreshAccess, unknownOpenings, reportAge } from './state.mjs';
 import { evaluate, DEFAULT_SETTINGS } from './rules.mjs';
 import { apnsConfigured, sendPush, alertPayload } from './apns.mjs';
 import { activityStep, chargingContent, activityPayload } from './activity.mjs';
 import { formatDuration } from './rules.mjs';
 import { capabilitiesFrom, unsupported, seatPayload } from './capabilities.mjs';
 
-const { DeepalAuthError, DeepalCommandAuthError, DeepalCommandNotReady, DeepalRateLimitError } = DeepalClient.errors;
+const { DeepalAuthError, DeepalCommandAuthError, DeepalCommandSigningError, DeepalCommandNotReady, DeepalRateLimitError } = DeepalClient.errors;
+
+function commandFailure(err, authorization) {
+  if (err instanceof DeepalCommandAuthError && (err.statusCode === 408 || err.statusCode >= 500)) return 'connectionError';
+  if (err instanceof DeepalCommandSigningError) return err.code ? 'signingRejected' : 'signingInvalid';
+  if (authorization && err instanceof DeepalCommandNotReady) return 'signingMissing';
+  if (authorization && err instanceof DeepalCommandAuthError) {
+    if (err.code === 'HW_1_1_01_073') return authorization.saved ? 'saved073' : 'fresh073';
+    if (err.code === 'HW_1_1_01_074') return authorization.saved ? 'saved074' : 'fresh074';
+  }
+  if (err instanceof DeepalCommandNotReady || err instanceof DeepalCommandAuthError) return 'pin';
+  if (sessionGone(err)) return 'expired';
+  return pollFailure(err,err instanceof DeepalClient.errors.DeepalAPIError ? 'apiError' : 'failed');
+}
+
+function pollFailure(err, fallback) {
+  if (err instanceof DeepalRateLimitError) return 'rateLimited';
+  if (err instanceof DeepalClient.errors.DeepalConnectionError) return 'connectionError';
+  return fallback;
+}
+
+// Describe the last check, never infer whether the car is asleep or the provider is down.
+function freshness(state, meta, now) {
+  const age = reportAge(state?.updatedAt,now);
+  let reason = 'unknown';
+  if (meta.session === 'expired') reason = 'sessionExpired';
+  else if (meta.session !== 'ok') reason = 'noSession';
+  else if (age === 'fresh') reason = 'current';
+  // The longest normal poll interval is 15 minutes. Allow five minutes of jitter.
+  else if (now - (meta.checkedAt ?? state?.polledAt) > 1200) reason = 'pollOverdue';
+  else if (meta.pollResult) reason = meta.pollResult;
+  else if (meta.failures) reason = 'pollFailed';
+  return {age,reason,seen:Date.now()};
+}
 const WAKE_COOLDOWN_S = 300;
 const STALE_AFTER_S = 120;
 const MAX_EVENTS = 100;
@@ -36,6 +73,25 @@ async function waitForReply(task, seconds) {
 // A command the PIN gates is an auth error of its own kind; it does not mean the session is gone.
 const sessionGone = err => err instanceof DeepalAuthError && !(err instanceof DeepalCommandAuthError) && !(err instanceof DeepalCommandNotReady);
 
+// Only a new poll with a newer, car-supplied timestamp can be correlated.
+// A matching observation describes the state, not the cause of a change.
+export function accessReport(state, attempt, now) {
+  const at = state?.accessReportedAt;
+  if (!attempt?.id || !Number.isSafeInteger(at) || !Number.isSafeInteger(state.updatedAt) ||
+      at > state.updatedAt || state.updatedAt > now ||
+      !(state.polledAt > attempt.after && state.polledAt <= now && at > attempt.after &&
+        at <= now && now - attempt.after <= 120)) return undefined;
+  return {id:attempt.id, action:attempt.action, at};
+}
+
+function windowTargetReached(state, attempt, now) {
+  if (!accessReport(state,attempt,now) || state.openings?.windowsUncertain !== false ||
+      state.openings.windowsConflict) return false;
+  const positions = state.openings.windows;
+  const target = attempt.action === 'openWindows';
+  return ['frontLeft','frontRight','rearLeft','rearRight'].every(key => positions?.[key] === target);
+}
+
 export class Car extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -57,6 +113,8 @@ export class Car extends DurableObject {
 
   beginCode(...args) { return hosted.beginCode(this,...args); }
   finishCode(...args) { return hosted.finishCode(this,...args); }
+  saveSignInFailure(record) { return saveSignInFailure(this.store,record); }
+  readSignInFailure() { return readSignInFailure(this.store); }
   acceptOwner(...args) { return hosted.acceptOwner(this,...args); }
   access(...args) { return hosted.access(this,...args); }
 
@@ -105,7 +163,7 @@ export class Car extends DurableObject {
     const session = await this.store.get('session');
     if (!session || !session.accessToken) return null;
     this.deepal = this.makeClient(session);
-    this.deepal.controlPin = (await this.store.get('pin')) || null;
+    if (!this.hosted) this.deepal.controlPin = (await this.store.get('pin')) || null;
     return this.deepal;
   }
 
@@ -125,7 +183,7 @@ export class Car extends DurableObject {
     await this.polling;
     client.controlPin = (await this.store.get('pin')) || null;
     this.deepal = client;
-    await this.store.put({ session: client.getSession(), vehicle });
+    await this.store.put({ session: client.getSession(), vehicle, climateTimer: null });
     await this.store.delete(['pendingLogin', 'functions']);
     await this.patchMeta({ session: 'ok', sessionAlerted: false, failures: 0, lastError: null });
     await this.poll();
@@ -143,14 +201,15 @@ export class Car extends DurableObject {
     return this.exclusive('login', () => this.adopt(this.makeClient(session)));
   }
 
-  async loginRequest(email, region) {
+  async loginRequest(details, region) {
     return this.exclusive('login', async () => {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254) throw new Error('Check your email address.');
       const route = loginRegion(region, await this.store.get('session'), this.env);
       const client = this.makeClient(route);
-      await client.requestEmailCode(email);
+      const contact = loginContact(typeof details === 'string' ? {email:details} : details, route.country);
+      if (!contact) throw new Error('Check your registered email or phone number and country.');
+      await sendLoginCode(client, contact);
       const challenge = region === undefined ? undefined : crypto.randomUUID();
-      await this.store.put('pendingLogin', { email, session: client.getSession(), challenge, expiresAt: seconds() + 600 });
+      await this.store.put('pendingLogin', { ...contact, session: client.getSession(), challenge, expiresAt: seconds() + 600 });
       return { ok: true, challenge };
     });
   }
@@ -161,7 +220,7 @@ export class Car extends DurableObject {
       if (!pending) return { error: 'no_pending_login' };
       checkChallenge(pending, challenge, seconds());
       const client = this.makeClient(pending.session);
-      await client.loginWithEmailCode(pending.email, String(code).trim());
+      await verifyLoginCode(client, pending, String(code).trim());
       return this.adopt(client);
     });
   }
@@ -222,7 +281,8 @@ export class Car extends DurableObject {
 
   async patchMeta(patch) {
     const meta = { ...(await this.meta()), ...patch };
-    await this.store.put('meta', meta);
+    if (patch.session === 'none' || patch.session === 'expired') await endTimerSession(this, meta);
+    else await this.store.put('meta', meta);
     return meta;
   }
 
@@ -264,11 +324,19 @@ export class Car extends DurableObject {
 
   async registerDevice({ token, environment, liveActivityStartToken } = {}) {
     if (typeof token !== 'string' || !/^[0-9a-f]{32,}$/i.test(token)) return { error: 'bad_token' };
-    const devices = this.hosted ? {} : (await this.store.get('devices')) || {};
+    const registered = (await this.store.get('devices')) || {};
+    if (this.hosted && !registered[token] && Object.keys(registered).length) {
+      await clearPhoneActivity(this.store, '');
+    }
+    const devices = this.hosted ? {} : registered;
+    // Preserve each phone's activity keys when APNs retires a different phone.
+    const existing = Object.values(devices);
+    for (const [index, phone] of existing.entries()) phone.secondary ??= index > 0;
     devices[token] = {
       token,
+      secondary: devices[token]?.secondary ?? existing.some(phone => !phone.secondary),
       environment: environment === 'development' ? 'development' : 'production',
-      liveActivityStartToken: liveActivityStartToken || (devices[token] && devices[token].liveActivityStartToken) || null,
+      liveActivityStartToken: liveActivityStartToken || devices[token]?.liveActivityStartToken || null,
       seenAt: seconds(),
     };
     await this.store.put('devices', devices);
@@ -276,42 +344,28 @@ export class Car extends DurableObject {
   }
 
   /** The push token of the charging activity running on the phone. */
-  async setLiveActivity({ token, environment } = {}) {
+  async setLiveActivity({ token, environment, deviceToken } = {}) {
     if (typeof token !== 'string' || !/^[0-9a-f]{32,}$/i.test(token)) return { error: 'bad_token' };
     const devices = Object.values((await this.store.get('devices')) || {});
-    await this.store.put('activityToken', { token, environment: environment || (devices[0] && devices[0].environment) || 'production', at: seconds() });
+    if (!this.hosted && !deviceToken && devices.length > 1) return { error: 'unknown_device' };
+    const index = this.hosted || !deviceToken ? 0 : devices.findIndex(d => d.token === deviceToken);
+    if (index < 0) return { error: 'unknown_device' };
+    const device = devices[index];
+    await this.store.put('activityToken' + activitySuffix(device, index), {
+      token, environment: environment || device?.environment || 'production', at: seconds(),
+    });
     return { ok: true };
   }
 
   /** Keep the Lock Screen charging activity in step with the car. */
   async updateActivity(state, vehicle, settings, now) {
     if (!apnsConfigured(this.env)) return;
-    const step = activityStep(state, (await this.store.get('activity')) || null, settings.fullPercent, now);
-    if (!step.action) return;
-    const content = chargingContent(state, step.phase, now);
-    const message = { pushType: 'liveactivity', topicSuffix: '.push-type.liveactivity', priority: step.action === 'update' && step.phase === 'charging' ? 5 : 10 };
-    const send = (target, payload) => this.push(target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
-
-    if (step.action === 'start') {
-      await this.store.delete('activityToken');
-      const eta = formatDuration(state.battery.minutesToFull);
-      const alert = { title: 'Charging', body: `${content.percent}%${eta ? ` · about ${eta} to full` : ''}` };
-      const payload = activityPayload({ action: 'start', content, vehicleName: vehicle.nickName || vehicle.seriesName, alert }, now);
-      for (const device of Object.values((await this.store.get('devices')) || {})) {
-        if (!device.liveActivityStartToken) continue;
-        const result = await send({ token: device.liveActivityStartToken, environment: device.environment }, payload);
-        if (!result.ok) this.diagnostic('[activity] start', result.status, result.reason);
-      }
-    } else {
-      const target = await this.store.get('activityToken');
-      if (target) {
-        const result = await send(target, activityPayload({ action: step.action, content, dismissAt: step.dismissAt }, now));
-        if (!result.ok) this.diagnostic('[activity]', step.action, result.status, result.reason);
-        if (result.gone || step.action === 'end') await this.store.delete('activityToken');
-      }
+    const devices = Object.values((await this.store.get('devices')) || {});
+    // A foreground activity on one phone must not suppress starts on other phones.
+    if (!devices.length) devices.push(null);
+    for (const [index, device] of devices.entries()) {
+      await updatePhoneActivity(this, device, activitySuffix(device, index), state, vehicle, settings, now);
     }
-    if (step.activity) await this.store.put('activity', step.activity);
-    else await this.store.delete('activity');
   }
 
   async notify(alert) {
@@ -319,10 +373,12 @@ export class Car extends DurableObject {
     if (!apnsConfigured(this.env)) return;
     const devices = (await this.store.get('devices')) || {};
     let changed = false;
-    for (const device of Object.values(devices)) {
+    for (const [index, device] of Object.values(devices).entries()) {
+      device.secondary ??= index > 0;
       try {
         const result = await this.push(device, { payload: alertPayload(alert), collapseId: alert.id });
         if (result.gone) {
+          await clearPhoneActivity(this.store, activitySuffix(device, index));
           delete devices[device.token];
           changed = true;
         } else if (!result.ok) {
@@ -339,8 +395,10 @@ export class Car extends DurableObject {
 
   async alarm() {
     if (this.hosted) return hosted.accountAlarm(this);
-    await this.poll();
+    await this.pollAlarm();
   }
+
+  pollAlarm() { return pollAlarm(this); }
 
   /** Called by the cron trigger: restarts the read loop if an alarm was ever lost. */
   async watchdog() {
@@ -349,12 +407,21 @@ export class Car extends DurableObject {
   }
 
   /** One read. Never wakes the car. Overlapping callers share the same read. */
-  poll() {
-    if (!this.polling) this.polling = this.readOnce().finally(() => { this.polling = null; });
+  poll(wakeReport = null) {
+    if (this.polling) {
+      // Command confirmation and timers need a passive read of their own.
+      if (!wakeReport && this.savingWake) return this.polling.then(() => this.poll());
+      return this.polling;
+    }
+    this.savingWake = Boolean(wakeReport);
+    this.polling = this.readOnce(wakeReport).finally(() => {
+      this.polling = null;
+      this.savingWake = false;
+    });
     return this.polling;
   }
 
-  async readOnce() {
+  async readOnce(wakeReport = null) {
     const now = seconds();
     const client = await this.client();
     if (!client) {
@@ -363,63 +430,143 @@ export class Car extends DurableObject {
     }
     let state = (await this.store.get('state')) || null;
     let meta = await this.meta();
+    let report;
+    const sources = {at:now};
     try {
       const vehicle = await this.vehicle(client);
-      await this.functions();
+      if (!wakeReport) await this.functions();
       let live = null;
       let rest = null;
       let liveError = null;
-      if (DeepalClient.isMqttVehicle(vehicle.protocolType)) {
+      let fallback = 'noLiveReport';
+      const mqttExpected = DeepalClient.isMqttVehicle(vehicle.protocolType);
+      if (mqttExpected) {
+        // A passive poll may already have saved an even newer report.
+        if (wakeReport && wakeReport.lastUpdated <= (liveBaseline(state) || 0)) return;
         try {
-          live = await client.getMqttCondition(vehicle.carId);
+          // A wake can deliver the only complete report before the car sleeps again.
+          live = wakeReport || await client.getMqttCondition(vehicle.carId);
+          sources.live = sourceResult(live,liveBaseline(state),seconds() + 30);
         } catch (err) {
+          sources.live = pollFailure(err,'failed');
           if (sessionGone(err)) throw err;
           liveError = err.message;
+          fallback = pollFailure(err,'liveReadFailed');
         }
       }
-      try {
-        rest = await client.getRestCondition(vehicle.carId);
-      } catch (err) {
-        if (sessionGone(err) || !live) throw err;
+      // Save the wake reply immediately. The next passive poll can fill
+      // in the REST-only settings without holding up this reading.
+      if (!wakeReport) {
+        try {
+          rest = await client.getRestCondition(vehicle.carId);
+          sources.rest = sourceResult(rest,state?.updatedAt,seconds() + (mqttExpected ? 0 : 30));
+        } catch (err) {
+          sources.rest = pollFailure(err,'failed');
+          if (sessionGone(err) || !live) throw err;
+        }
       }
 
       const prev = state;
-      state = buildState({ live, rest, prev, now });
-      const settings = await this.getSettings();
-      const { alerts, memory } = evaluate(prev, state, (await this.store.get('memory')) || {}, settings, now);
-      const changed = fingerprint(prev) !== fingerprint(state);
-      const sample = driveSample(live, now);
-      const reading = historyReading(prev, state, now, Boolean(live), meta.lastHistoryAt, sample, meta.lastDriveSample);
-      await this.store.put({ state, memory });
-      meta = await this.patchMeta({
-        session: 'ok',
-        sessionAlerted: false,
-        failures: 0,
-        lastError: liveError,
-        lastChangeAt: changed ? now : meta.lastChangeAt || null,
-        lastHistoryAt: reading ? now : meta.lastHistoryAt || null,
-        lastDriveSample: reading ? sample : meta.lastDriveSample ?? null,
-      });
-      if (reading) await this.append('history', reading, MAX_HISTORY);
-      for (const alert of alerts) await this.notify(alert);
-      await this.updateActivity(state, vehicle, settings, now);
+      const resolved = resolveReadings({ live, rest, prev, now, receivedAt:seconds(), mqttExpected });
+      live = resolved.live;
+      state = resolved.state;
+      let pollResult = live && !resolved.cloudLeads ? 'liveReport' : 'restReport';
+      if (!live && mqttExpected && !(state?.updatedAt > (prev?.updatedAt ?? 0))) {
+        if (sources.live === 'same') pollResult = 'repeatedReport';
+        else if (sources.live === 'older') pollResult = 'olderPacket';
+        else if (sources.live === 'invalid') pollResult = 'invalidTime';
+        else pollResult = fallback;
+      } else if (state?.updatedAt && state.updatedAt === prev?.updatedAt) {
+        pollResult = live && live.lastUpdated > liveBaseline(prev) ? 'liveReport' : 'repeatedReport';
+      }
+      const check = {checkedAt:now,pollResult};
+      if (this.hosted) check.recentChecks = recentChecks(meta,sources);
+      if (mqttExpected && !live && (!state?.updatedAt || state.updatedAt === prev?.updatedAt)) {
+        report = null;
+        // A check without a new measurement is not a history or alert event.
+        await this.store.put('state', state);
+        meta = await this.patchMeta({ ...check, session:'ok', sessionAlerted:false, failures:0, lastError:liveError });
+      } else {
+        const settings = await this.getSettings();
+        const { alerts, memory } = evaluate(prev, state, (await this.store.get('memory')) || {}, settings, now);
+        const changed = fingerprint(prev) !== fingerprint(state);
+        const sample = driveSample(live, now);
+        // A cloud-only reading at this second never captured the live gauges.
+        const previous = meta.lastDriveSample;
+        const sameSample = resolved.cloudLeads && (sample
+          ? sample.driveReportedAt === previous?.driveReportedAt && sample.fuelPercent === previous.fuelPercent &&
+            sample.engineRunning === previous.engineRunning
+          : live.lastUpdated === prev?.pairedLiveAt);
+        const reading = sameSample ? null :
+          historyReading(prev, resolved.historyState ?? state, now, Boolean(live), meta.lastHistoryAt, sample, meta.lastDriveSample);
+        await this.store.put({ state, memory });
+        meta = await this.patchMeta({
+          session: 'ok',
+          sessionAlerted: false,
+          failures: 0,
+          lastError: liveError,
+          ...check,
+          lastChangeAt: changed ? now : meta.lastChangeAt || null,
+          lastHistoryAt: reading ? now : meta.lastHistoryAt || null,
+          lastDriveSample: reading ? sample : meta.lastDriveSample ?? null,
+        });
+        if (reading) await this.append('history', reading, MAX_HISTORY);
+        for (const alert of alerts) await this.notify(alert);
+        await this.updateActivity(state, vehicle, settings, now);
+        // A scheduled climate start requires its own passive read.
+        if (!wakeReport) report = live || (mqttExpected ? null : rest);
+      }
     } catch (err) {
       if (sessionGone(err)) {
         this.deepal = null;
         if (!meta.sessionAlerted && (await this.getSettings()).alerts.connection_lost) {
           await this.notify({ id: 'connection_lost', title: 'Lost the connection to the car', body: 'Changan ended the session. Sign in again in the app.', urgent: true });
         }
-        meta = await this.patchMeta({ session: 'expired', sessionAlerted: true, lastError: err.message });
+        meta = await this.patchMeta({ session: 'expired', sessionAlerted: true, lastError: err.message,
+          ...(this.hosted ? {checkedAt:now, recentChecks:recentChecks(meta,{...sources,failure:'expired'})} : {}) });
       } else {
-        meta = await this.patchMeta({ failures: (meta.failures || 0) + 1, lastError: err.message });
+        meta = await this.patchMeta({ failures: (meta.failures || 0) + 1, lastError: err.message,
+          ...(this.hosted ? {recentChecks:recentChecks(meta,{...sources,failure:pollFailure(err,'failed')})} : {}),
+          checkedAt:now, pollResult:pollFailure(err,'pollFailed') });
       }
     }
     // No session, no polling: it starts again after a sign-in.
-    if (meta.session === 'ok') await this.store.setAlarm(Date.now() + nextPollDelay(state, meta.lastChangeAt, now) * 1000);
+    if (meta.session === 'ok') await schedulePoll(this, Date.now() + nextPollDelay(state, meta.lastChangeAt, now) * 1000);
+    return report;
   }
 
-  async getState() {
-    const [state, vehicle, meta] = await Promise.all([this.store.get('state'), this.store.get('vehicle'), this.meta()]);
+  // Check even if the command reply times out. These are status reads only.
+  observeAccess(attempt) {
+    this.defer(this.readAccess(attempt).catch(() => {}));
+  }
+
+  async readAccess(attempt, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+    // A window command can take 45 seconds to settle. Both initial
+    // snapshots can precede movement. Read once more within the app's
+    // observation period, without resending the command or waking the car.
+    const windows = attempt.action === 'openWindows' || attempt.action === 'closeWindows';
+    for (const delay of windows ? [4000, 12000, 30000] : [4000, 12000]) {
+      await sleep(delay);
+      await this.polling;
+      const grant = await this.store.get('grant');
+      if (!grant || grant.expires <= seconds() || (await this.meta()).session !== 'ok' ||
+          (await this.store.get('lastAccess'))?.id !== attempt.id || this.changing) return;
+      await this.poll();
+      if (windows && windowTargetReached(await this.store.get('state'), attempt, seconds())) return;
+    }
+  }
+
+  async getState(includeFreshness = false) {
+    const caps = await this.capabilities();
+    const [state, vehicle, meta, lastClimate, checks] = await Promise.all([
+      this.store.get('state'), this.store.get('vehicle'), this.meta(), this.store.get('lastClimate'),
+      this.hosted ? Promise.resolve(this.store.get('controlChecks')).catch(() => []) : undefined,
+    ]);
+    const now = seconds();
+    const signedIn = this.hosted && meta.session === 'ok';
+    const attempt = signedIn ? await this.store.get('lastAccess') : undefined;
+    const accessFresh = meta.session === 'ok' && hasFreshAccess(state, now);
+    const feedback = signedIn ? accessReport(state, attempt, now) : undefined;
     return {
       region: regionOf(await this.store.get('session'), this.env),
       session: meta.session,
@@ -429,15 +576,25 @@ export class Car extends DurableObject {
       vehicle: vehicle
         ? { name: vehicle.nickName || vehicle.seriesName, series: vehicle.seriesName, plate: vehicle.licensePlate, imageUrl: vehicle.imageUrl }
         : null,
-      capabilities: this.hosted ? { ...await this.capabilities(),lock:false,windows:false,trunk:false } : await this.capabilities(),
+      capabilities: this.hosted ? { ...caps,lock:false,windows:false,trunk:false } : caps,
+      // Older apps must still hide these buttons. Only upgraded native clients use this field.
+      secureControls: this.hosted && this.env.HOSTED_CONTROLS === 'on' && caps
+        ? {lock:caps.lock, windows:caps.windows, trunk:caps.trunk} : undefined,
       ...(state || {}),
-      ...climateReceipt(state?.climate, await this.store.get('lastClimate')),
+      locked: accessFresh ? state.locked ?? null : null,
+      ...(!accessFresh && state?.openings ? { openings:unknownOpenings() } : {}),
+      ...(includeFreshness ? { readingHealth:freshness(state,meta,now) } : {}),
+      accessReport: feedback,
+      climateTimer: await timerView(this),
+      ...climateReceipt(state?.climate, lastClimate),
+      supportReport: signedIn ? supportReport(state,meta,lastClimate,now,checks,attempt,feedback) : undefined,
     };
   }
 
   // --- Commands ----------------------------------------------------------------
 
   async setPin(pin) {
+    if (this.hosted) return {error:'unsupported'};
     const client = await this.client();
     if (!client) return { error: 'not_signed_in' };
     if (!/^\d{6}$/.test(String(pin))) return { error: 'bad_pin' };
@@ -457,11 +614,34 @@ export class Car extends DurableObject {
     if (now - (meta.lastWakeAt || 0) < WAKE_COOLDOWN_S) return false;
     await this.patchMeta({ lastWakeAt: now });
     const state = await this.store.get('state');
-    await client.wakeAndWaitForReport(carId, state ? state.updatedAt : null, timeoutMs).catch(err => this.diagnostic('[wake]', err.message));
-    return true;
+    const report = await client.wakeAndWaitForReport(carId, liveBaseline(state) ?? null, timeoutMs)
+      .catch(err => this.diagnostic('[wake]', err.message));
+    return { report };
+  }
+
+  async refreshReport(client, id, state) {
+    const woke = await this.wake(client, id, 60000);
+    const report = woke?.report;
+    if (report?.source === 'mqtt' && !report.raw?.timeEstimated &&
+        Number.isSafeInteger(report.lastUpdated) && report.lastUpdated <= seconds() + 30 &&
+        report.lastUpdated > (liveBaseline(state) || 0)) {
+      // A passive read already in flight started before this report.
+      while (this.polling) await this.polling;
+      await this.poll(report);
+    } else {
+      await this.poll();
+    }
+    const latest = await this.getState();
+    const advanced = (latest.updatedAt || 0) > (state?.updatedAt || 0) ||
+      (latest.accessReportedAt || 0) > (liveBaseline(state) || 0);
+    const message = advanced ? 'New report received.' : woke
+      ? 'No newer report from the car yet. Showing the last reading.'
+      : 'Report unchanged. You can wake the car once every 5 minutes.';
+    return { ok: true, result: woke ? 'success' : 'cooldown', message, state: latest };
   }
 
   async command(body = {}) {
+    if (body?.type === 'climateTimer') return editTimer(this,body);
     if (body?.type === 'climate') return this.climateCommand(body);
     if (!['chargeSchedule', 'chargeLimit'].includes(body?.type)) return this.performCommand(body);
     if (this.busy.has('battery')) return { ok: false, error: 'failed', message: 'Wait for the previous command to finish.' };
@@ -477,23 +657,29 @@ export class Car extends DurableObject {
 
   // Keep exactly one stop behind an outstanding start, including starts from Siri.
   // The acknowledgement is independent of the slower, read-only status poll.
-  async climateCommand(body) {
+  async climateCommand(body, timer = null) {
     const previous = this.climateJob;
     if (previous && (body.on !== false || !previous.on)) {
       return { ok: false, error: 'failed', message: 'A climate request is already in progress.' };
     }
-    const job = { on: body.on, id: crypto.randomUUID() };
+    const job = { on: body.on, id: crypto.randomUUID(), timer };
     this.climateJob = job;
     job.done = (async () => {
+      if (body.on === false) await cancelPending(this);
       if (previous) await previous.done.catch(() => {});
       // Only the request actually dispatched may be confirmed, never the wait
       // in front of it. Store one opaque local ID, never the vendor command ID.
       const result = await this.performCommand(body, undefined, job);
-      if (!result.ok) await this.store.put('lastClimate', { id:job.id, failed:true });
+      if (!result.ok) {
+        const failure = { id:job.id, failed:true, at:seconds(), failure:job.failure ?? 'failed' };
+        await this.store.put('lastClimate', failure);
+        if (result.state?.supportReport) result.state.supportReport = (await this.getState()).supportReport;
+      }
       return result;
     })().finally(() => {
       if (this.climateJob === job) this.climateJob = null;
     });
+    if (timer) return job.done;
     const reply = await waitForReply(job.done, body.waitSeconds ?? 45);
     if (reply) return { ...reply, climateRequestId:job.id };
     this.defer(job.done.then(async result => {
@@ -504,10 +690,14 @@ export class Car extends DurableObject {
     return { ok: true, result: 'pending', state: await this.getState(), climateRequestId:job.id };
   }
 
-  async performCommand(body, onBackground = task => this.defer(task), climateJob = null) {
+  async performCommand(body, onBackground = task => this.defer(task), climateJob = null, authorization = null) {
     const client = await this.client();
     if (!client) return { ok: false, error: 'not_signed_in' };
     const now = seconds();
+    let stage = 'preparing';
+    const record = async (phase, outcome, code) => {
+      if (this.hosted) await recordControl(this.store, body.type, phase, outcome, seconds(), body, code);
+    };
     try {
       const vehicle = await this.vehicle(client);
       const id = vehicle.carId;
@@ -522,28 +712,33 @@ export class Car extends DurableObject {
 
       switch (body.type) {
         case 'refresh': {
-          const woke = await this.wake(client, id, 60000);
-          await this.poll();
-          return { ok: true, result: woke ? 'success' : 'cooldown', state: await this.getState() };
+          const check = this.refreshReport(client, id, state);
+          const reply = await waitForReply(check, 12);
+          if (reply) return reply;
+          onBackground(check.catch(err => this.diagnostic('[refresh]', err.message)));
+          return { ok: true, result: 'pending', state: await this.getState() };
         }
         case 'climate': {
           const [on, tempC, minutes] = climateSettings(body, state, settings);
-          send = () => client.setAirConditioner(id, on, tempC, minutes);
+          const timer = climateJob?.timer;
+          send = () => timer
+            ? client.setAirConditioner(id,true,tempC,timer.minutes,() => claimTimer(this,timer,id))
+            : client.setAirConditioner(id,on,tempC,minutes);
           if (on) remember = memory => { memory.climateRemote = { startedAt: now, targetC: tempC }; };
           else remember = memory => { memory.climateRemote = null; };
           break;
         }
         case 'lock':
           needsPin = true;
-          send = () => client.setLocked(id, body.locked !== false);
+          send = () => client.setLocked(id, body.locked !== false, authorization);
           break;
         case 'windows':
           needsPin = true;
-          send = () => client.setWindows(id, Boolean(body.open));
+          send = () => client.setWindows(id, Boolean(body.open), authorization);
           break;
         case 'trunk':
           needsPin = true;
-          send = () => client.setTrunk(id, body.open !== false);
+          send = () => client.setTrunk(id, body.open !== false, authorization);
           break;
         case 'seatHeat':
           send = () => client.setSeatHeat(id, { driver: body.driver, passenger: body.passenger });
@@ -586,22 +781,37 @@ export class Car extends DurableObject {
       }
 
       if (needsPin) {
-        if (!client.controlPin) return { ok: false, error: 'pin_required' };
+        if (this.hosted ? !authorization?.rcToken : !client.controlPin) return { ok: false, error: 'pin_required' };
         if (!state || now - (state.updatedAt || 0) > STALE_AFTER_S) await this.wake(client, id, 30000);
       }
       const after = climateJob ? Math.max(seconds(), state?.climate?.reportedAt ?? 0) : null;
+      stage = 'sending';
       const commandId = await send();
+      // The result poll below owns the outcome, even after a short client wait.
+      stage = null;
       await this.append('history', { t: now, command: body.type }, MAX_HISTORY);
 
       const settle = (async () => {
-        const result = await client.waitForCommand(id, commandId, 45000);
+        let result;
+        try {
+          result = await client.waitForCommand(id, commandId, 45000);
+        } catch (err) {
+          await record('checking', commandFailure(err));
+          throw err;
+        }
+        const outcome = controlOutcome(result);
+        await record('reply', outcome, result.raw?.resultCode);
+        if (climateJob && result.status === 'failed') {
+          climateJob.failure = outcome;
+        }
         if ((result.status === 'success' || result.status === 'already_done') && remember) {
           const memory = (await this.store.get('memory')) || {};
           remember(memory);
           await this.store.put('memory', memory);
         }
         if (climateJob && result.status !== 'failed') {
-          await this.store.put('lastClimate', { id:climateJob.id, on:climateJob.on, after });
+          await this.store.put('lastClimate', { id:climateJob.id, on:climateJob.on, after, at:seconds(),
+            outcome:result.status === 'pending' ? 'pending' : 'acknowledged' });
         }
         const readBack = async () => {
           await new Promise(resolve => setTimeout(resolve, 4000));
@@ -621,13 +831,13 @@ export class Car extends DurableObject {
           if (report?.polledAt > failedAt && report.climate?.on === false &&
               Number.isSafeInteger(offAt) && offAt > after && offAt <= seconds()) {
             // Only the observed state is confirmed. Don't invent a command acknowledgement.
-            await this.store.put('lastClimate', { id:climateJob.id, on:false, after });
+            await this.store.put('lastClimate', { id:climateJob.id, on:false, after, at:seconds(), outcome:'pending' });
             return { status:'pending', message:'The car reported climate off. Deepal returned a network error (-1).' };
           }
           return { status:'failed', message:'Stop unconfirmed. Deepal reported a network error (-1). Check the car.' };
         }
         if (body.type === 'climate') this.defer(readBack());
-        else await readBack();
+        else if (!authorization) await readBack();
         if (result.status === 'failed' && body.type === 'climate') {
           const code = String(result.raw?.resultCode ?? '');
           const detail = /^-?\d{1,8}$/.test(code) ? ' (' + code + ')' : '';
@@ -640,7 +850,15 @@ export class Car extends DurableObject {
         // The caller (Siri) could not wait; finish in the background and say so if it fails.
         const completion = settle.then(async result => {
           if (result.status === 'failed' && (await this.getSettings()).alerts.command_failed) {
-            await this.notify({ id: 'command_failed', title: 'The car refused a command', body: this.hosted ? body.type : result.message || body.type });
+            let detail = this.hosted ? body.type : result.message || body.type;
+            if (authorization && body.type === 'windows') {
+              // A delayed negative reply is distinct from missing telemetry.
+              // Never include vendor text, credentials or vehicle identifiers.
+              const code = String(result.raw?.resultCode ?? '');
+              detail = (body.open ? 'Open windows' : 'Close windows') +
+                ' · Changan reported a failure' + (/^-?\d{1,8}$/.test(code) ? ' (' + code + ')' : '');
+            }
+            await this.notify({ id: 'command_failed', title: authorization ? 'Control unconfirmed. Check the car.' : 'The car refused a command', body: detail });
           }
         }, err => this.diagnostic('[command]', err.message));
         onBackground(completion);
@@ -648,13 +866,102 @@ export class Car extends DurableObject {
       }
       return { ok: first.status !== 'failed', result: first.status, message: first.message, state: await this.getState() };
     } catch (err) {
+      const failure = commandFailure(err, authorization);
+      if (stage) await record(stage,failure);
+      if (climateJob) climateJob.failure = commandFailure(err);
       if (sessionGone(err)) {
         await this.patchMeta({ session: 'expired', lastError: err.message });
         return { ok: false, error: 'not_signed_in', message: err.message };
       }
-      if (err instanceof DeepalCommandNotReady || err instanceof DeepalCommandAuthError) return { ok: false, error: 'pin_required', message: err.message };
+      if (err instanceof DeepalCommandNotReady || err instanceof DeepalCommandAuthError) {
+        if (!authorization) return { ok:false, error:'pin_required', message:err.message };
+        // A failed result lookup cannot tell us whether the car acted.
+        if (stage !== 'sending' || failure === 'connectionError') return {ok:false,error:'failed'};
+        if (err instanceof DeepalCommandSigningError || err instanceof DeepalCommandNotReady)
+          return {ok:false,error:'control_signing'};
+        if (failure === 'saved073' || failure === 'saved074') return {ok:false,error:'control_reauth'};
+        return {ok:false,error:'control_refused'};
+      }
       if (err instanceof DeepalRateLimitError) return { ok: false, error: 'rate_limited', message: err.message };
       return { ok: false, error: 'failed', message: err.message };
     }
   }
+}
+
+// Keep the original keys for hosted accounts and the first self-hosted phone.
+function activitySuffix(device, index) {
+  return (device?.secondary ?? index > 0) ? ':' + device.token : '';
+}
+
+async function clearPhoneActivity(store, suffix) {
+  await store.delete('activityToken' + suffix);
+  await store.delete('activity' + suffix);
+}
+
+async function updatePhoneActivity(car, device, suffix, state, vehicle, settings, now) {
+  const activityKey = 'activity' + suffix;
+  const tokenKey = 'activityToken' + suffix;
+  const target = await car.store.get(tokenKey);
+  let previous = await car.store.get(activityKey);
+  if (previous?.dismissed) {
+    if (target) previous = null;
+    else {
+      if (state.battery?.charging === false && state.updatedAt >= previous.lastReportAt && state.updatedAt <= now + 120) {
+        await car.store.delete(activityKey);
+      }
+      return;
+    }
+  }
+  if (previous?.pendingEndAt && !target && now - previous.pendingEndAt >= 1800) {
+    await car.store.delete(activityKey);
+    previous = null;
+  }
+  // A short foreground charge can finish entirely between two Worker polls.
+  if (!previous && target?.at && state.battery?.charging === false && state.updatedAt >= target.at - 120) {
+    previous = { phase: 'charging', startedAt: target.at, lastReportAt: target.at - 120 };
+  }
+  const step = activityStep(state, previous || null, settings.fullPercent, now);
+  if (!step.action) return;
+  const content = chargingContent(state, step.phase);
+  if (step.action === 'end' && !Number.isFinite(state.battery.percent)) {
+    content.percent = Math.round(previous?.sent?.percent ?? 0);
+  }
+  const message = { pushType: 'liveactivity', topicSuffix: '.push-type.liveactivity', priority: step.action === 'update' && step.phase === 'charging' ? 5 : 10 };
+  const send = (target, payload) => car.push(target, { ...message, payload }).catch(err => ({ ok: false, reason: err.message }));
+
+  // A foreground start can register its update token before the next poll.
+  if (target) {
+    const action = step.action === 'start' ? 'update' : step.action;
+    const result = await send(target, activityPayload({ action, content, dismissAt: step.dismissAt }, now));
+    if (!result.ok) car.diagnostic('[activity]', action, result.status, result.reason);
+    if ((await car.store.get(tokenKey))?.token !== target.token) return;
+    if (result.gone) {
+      await car.store.delete(tokenKey);
+      if (state.battery.charging) {
+        // Respect a dismissal for this charge. A new token can still resume updates.
+        await car.store.put(activityKey, { dismissed: true, lastReportAt: state.updatedAt });
+      } else await car.store.delete(activityKey);
+      return;
+    }
+    if (!result.ok) return;
+    if (action === 'end') await car.store.delete(tokenKey);
+  } else if (step.action === 'start') {
+    const eta = formatDuration(state.battery.minutesToFull);
+    const alert = { title: 'Charging', body: `${content.percent}%${eta ? ` · about ${eta} to full` : ''}` };
+    const payload = activityPayload({ action: 'start', content, vehicleName: vehicle.nickName || vehicle.seriesName, alert }, now);
+    if (!device?.liveActivityStartToken) return;
+    const result = await send({ token: device.liveActivityStartToken, environment: device.environment }, payload);
+    if (!result.ok) {
+      car.diagnostic('[activity] start', result.status, result.reason);
+      return;
+    }
+  } else {
+    // Keep the last delivered state until the phone registers its token.
+    if (step.action === 'end' && !previous.pendingEndAt) {
+      await car.store.put(activityKey, { ...previous, pendingEndAt: now, lastReportAt: state.updatedAt });
+    }
+    return;
+  }
+  if (step.activity) await car.store.put(activityKey, step.activity);
+  else await car.store.delete(activityKey);
 }

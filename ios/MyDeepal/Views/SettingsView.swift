@@ -4,6 +4,7 @@ import UIKit
 
 struct SettingsView: View {
     @Bindable var model: CarModel
+    let openGuide: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
     @State private var tokenText = ""
@@ -17,6 +18,11 @@ struct SettingsView: View {
     @State private var deleting = false
     @State private var signOutError: String?
     @State private var showRate = false
+    #if DEBUG
+    @State private var confirmEnergyCopy = false
+    @State private var energyCopyResult: String?
+    #endif
+    @State private var setupControls = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     private let store = AppEnvironment.store
 
@@ -24,19 +30,57 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    if model.isConfigured {
+                        Button {
+                            openGuide()
+                            dismiss()
+                        } label: {
+                            Label("Quick tour", systemImage: "map")
+                        }
+                    }
                     if model.state?.battery != nil {
                         NavigationLink { ChargingView(model: model) } label: {
                             Label("Charging", systemImage: "bolt.car.fill")
                         }
                     }
+                    Picker("Powertrain", selection: Binding(
+                        get: { model.energy.log.powertrain ?? .automatic },
+                        set: { model.energy.setPowertrain($0) }
+                    )) {
+                        Text("Automatic").tag(Powertrain.automatic)
+                        Text("Electric only").tag(Powertrain.batteryOnly)
+                        Text("Range extender").tag(Powertrain.rangeExtender)
+                    }
+                    .disabled(!model.isConfigured)
                     Button { showRate = true } label: {
                         LabeledContent {
                             Text(model.energy.log.rate?.currency ?? "Set up")
                         } label: {
-                            Label("Electricity cost", systemImage: "bolt.fill")
+                            Label("Energy costs", systemImage: "bolt.fill")
                         }
                     }
                     .disabled(!model.isConfigured)
+                    #if DEBUG
+                    if !ConfigStore.isCommunity, model.isConfigured, !model.isSample, !AppEnvironment.isFixtureMode {
+                        Button { confirmEnergyCopy = true } label: {
+                            Label("Copy Energy to TestFlight", systemImage: "arrow.triangle.merge")
+                        }
+                        .confirmationDialog("Do both histories belong to you and the same car?",
+                                            isPresented: $confirmEnergyCopy, titleVisibility: .visible) {
+                            Button("Copy to TestFlight") { energyCopyResult = model.energy.copyToTestFlight() }
+                        } message: {
+                            Text("This adds Xcode readings and drive corrections to the saved TestFlight log. Copying again can restore corrections or rates you cleared in TestFlight.")
+                        }
+                        .alert("Energy transfer", isPresented: Binding(
+                            get: { energyCopyResult != nil },
+                            set: { if !$0 { energyCopyResult = nil } }
+                        )) {
+                            Button("OK") { energyCopyResult = nil }
+                        } message: {
+                            Text(energyCopyResult ?? "")
+                        }
+                    }
+                    #endif
                 }
                 .listRowBackground(Theme.surface)
                 if let s = model.settings {
@@ -61,7 +105,17 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Theme.surface)
                 }
-                if !ConfigStore.isCommunity { pinSection }
+                if model.usesSecureControls, let flags = model.state?.secureControls,
+                   flags.lock == true || flags.windows == true || flags.trunk == true {
+                    Section {
+                        Button { setupControls = true } label: {
+                            Label("Set up control PIN", systemImage: "lock.shield")
+                        }
+                    } header: { Text("Vehicle access") } footer: {
+                        Text("Verify your Changan PIN on this phone. Face ID or Touch ID confirms each action. Change your PIN in the official app.")
+                    }
+                    .listRowBackground(Theme.surface)
+                } else if !ConfigStore.isCommunity { pinSection }
                 accountSection
                 if !ConfigStore.isCommunity { serviceSection }
                 obdSection
@@ -81,6 +135,8 @@ struct SettingsView: View {
                 .listRowBackground(Theme.surface)
 
                 Section("Appearance") {
+                    ThemePicker()
+                    AppIconPicker()
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
                     }
@@ -90,6 +146,12 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
+                    if ConfigStore.isCommunity {
+                        Link(destination: URL(string: "https://testflight.apple.com/join/qzq5k8CU")!) {
+                            Label("Check for updates in TestFlight", systemImage: "arrow.up.circle")
+                        }
+                    }
                 } header: {
                     Text("About")
                 } footer: {
@@ -110,7 +172,8 @@ struct SettingsView: View {
                 notificationStatus = await PushCoordinator.authorizationText()
                 if model.settings == nil { await model.loadSettings() }
             }
-            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy) }
+            .sheet(isPresented: $setupControls) { ControlSheet(model: model, action: .setup).appAppearance() }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy, batteryOnly: model.batteryOnly) }
             .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         }
     }
@@ -164,9 +227,11 @@ struct SettingsView: View {
                 LabeledContent("Low battery under", value: "\(s.lowBatteryPercent)%")
                     .monospacedDigit()
             }
-            Stepper(value: intBinding(\.lowFuelPercent, { SettingsPatch(lowFuelPercent: $0) }), in: 5...50) {
-                LabeledContent("Low fuel under", value: "\(s.lowFuelPercent)%")
-                    .monospacedDigit()
+            if !model.batteryOnly {
+                Stepper(value: intBinding(\.lowFuelPercent, { SettingsPatch(lowFuelPercent: $0) }), in: 5...50) {
+                    LabeledContent("Low fuel under", value: "\(s.lowFuelPercent)%")
+                        .monospacedDigit()
+                }
             }
         }
         .listRowBackground(Theme.surface)
@@ -252,6 +317,16 @@ struct SettingsView: View {
         Section {
             LabeledContent("Car session", value: sessionText)
             if ConfigStore.isCommunity {
+                if !model.isSample, model.state?.session == .ok, let report = model.state?.supportReport {
+                    DisclosureGroup("Support report") {
+                        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–"
+                        let summary = report + "\niOS · Build " + build
+                        Text(summary).font(.footnote.monospacedDigit()).textSelection(.enabled)
+                        ShareLink(item: summary) {
+                            Label("Share report", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
                 if model.state?.session == .expired { Button("Sign in again") { showSignIn = true }.disabled(deleting) }
                 Button(deleting ? "Signing out…" : "Sign out and delete data", role: .destructive) { confirmSignOut = true }
                     .disabled(deleting)
@@ -334,5 +409,53 @@ struct SettingsView: View {
             Text("Overrides the address and token built into the app.")
         }
         .listRowBackground(Theme.surface)
+    }
+}
+
+private struct AppIconPicker: View {
+    @State private var current = UIApplication.shared.alternateIconName
+    @State private var changing = false
+    @State private var failed = false
+
+    var body: some View {
+        if UIApplication.shared.supportsAlternateIcons {
+            Menu {
+                iconOption("Original", name: nil)
+                iconOption("Touring", name: "Touring")
+            } label: {
+                LabeledContent("App icon") {
+                    HStack {
+                        if let preview = UIImage(named: (current ?? "AppIcon") + "60x60") {
+                            Image(uiImage: preview).resizable().frame(width: 32, height: 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        Text(current ?? "Original")
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                }
+            }
+            .disabled(changing)
+            .alert("Couldn’t change the app icon. Try again.", isPresented: $failed) {
+                Button("OK") {}
+            }
+        }
+    }
+
+    private func iconOption(_ title: String, name: String?) -> some View {
+        Button {
+            guard current != name else { return }
+            changing = true
+            Task {
+                defer {
+                    changing = false
+                    current = UIApplication.shared.alternateIconName
+                }
+                do { try await UIApplication.shared.setAlternateIconName(name) }
+                catch { failed = true }
+            }
+        } label: {
+            if current == name { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ChargingView: View {
     let model: CarModel
-    @State private var limit = 80.0
+    @State private var selectedLimit: Double?
     @State private var start = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: .now) ?? Date()
     @State private var end = Calendar.current.date(bySettingHour: 6, minute: 0, second: 0, of: .now) ?? Date()
     @State private var stopAtTime = true
@@ -12,6 +12,9 @@ struct ChargingView: View {
     @Environment(\.dynamicTypeSize) private var size
 
     private var battery: ServiceState.Battery? { model.state?.battery }
+    private var limit: Double {
+        selectedLimit ?? (Double(max(60, min(100, battery?.limitPercent ?? 80))) / 5).rounded() * 5
+    }
     private var listed: Bool { model.state?.supports(.chargeLimit) == true }
     private var busy: Bool { model.isBusy("battery") }
     private var timeZone: String {
@@ -22,28 +25,26 @@ struct ChargingView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                overview
+                TimelineView(.periodic(from: .now, by: 30)) { context in overview(at: context.date) }
                 if let feedback {
                     Label(feedback.text, systemImage: feedback.ok ? "info.circle" : "exclamationmark.triangle")
                         .foregroundStyle(feedback.ok ? Theme.muted : Theme.warn).font(.subheadline)
                 }
                 if busy { ProgressView("Waiting for the car…") }
-                if listed { limitControls }
-                schedule
-                if !listed && !ConfigStore.isCommunity {
-                    DisclosureGroup("Experimental charge limit") { limitContent.padding(.top, 10) }
-                        .font(.headline).card()
-                }
+                limitControls
+                immediate
+                schedule.disabled(busy || model.state?.session != .ok)
             }
             .padding(16)
-            .disabled(busy || model.state?.session != .ok)
         }
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Charging")
         .navigationBarTitleDisplayMode(.inline)
         .background(Theme.ground.ignoresSafeArea())
-        .refreshable { await model.load() }
-        .onAppear { limit = Double(max(60, min(100, battery?.limitPercent ?? 80))) }
+        .refreshable { await model.load(foreground: true) }
+        .onChange(of: battery?.limitPercent) { _, reported in
+            if let reported, selectedLimit == Double(reported) { selectedLimit = nil }
+        }
         .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { item in
@@ -54,61 +55,118 @@ struct ChargingView: View {
         } message: { item in Text(item.message) }
     }
 
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func overview(at date: Date) -> some View {
+        let active = model.loadError == nil && model.state?.showsChargeFlow(at: date) == true
+        let old = model.loadError != nil || model.state?.session != .ok ||
+            (model.state?.updatedDate ?? .distantFuture) > date || Format.isStale(model.state?.updatedAt, now: date)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(battery?.percent.map(Format.percent) ?? "—")
                         .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
                     if let km = battery?.rangeKm { Text("\(Format.km(km)) electric").font(.subheadline) }
-                    Text(Format.chargeStateWords(battery)).font(.footnote).foregroundStyle(Theme.muted)
+                    Text(old ? "Last report · " + Format.chargeStateWords(battery) : Format.chargeStateWords(battery)).font(.footnote).foregroundStyle(Theme.muted)
                 }
-                Spacer()
-                if size < .accessibility1 { VehicleArtwork(openings: model.state?.openings).frame(maxWidth: 172) }
+                Spacer(minLength: 0)
+                if size < .accessibility1 {
+                    VehicleArtwork(openings: model.state?.openings)
+                        .frame(maxWidth: 172)
+                        .layoutPriority(-1)
+                }
             }
             if let percent = battery?.percent {
                 ProgressView(value: min(max(percent, 0), 100), total: 100).tint(Theme.charging)
                     .accessibilityLabel("Battery")
             }
-            HStack {
-                Text(Format.updatedAgo(model.state?.updatedAt))
-                Spacer()
-                if let minutes = battery?.minutesToFull { Text("\(Format.duration(minutes: minutes)) left") }
-            }.font(.caption).foregroundStyle(Theme.muted)
+            if active {
+                let metrics = [
+                    battery?.currentA.flatMap { $0 > 0 ? $0.formatted(.number.precision(.fractionLength(1))) + " A" : nil },
+                    battery?.minutesToFull.flatMap { $0 > 0 ? Format.duration(minutes: $0) + " to full" : nil }
+                ].compactMap { $0 }
+                if !metrics.isEmpty { Text(metrics.joined(separator: " · ")).font(.subheadline.bold()) }
+            }
+            Text(Format.updatedAgo(model.state?.updatedAt, now: date)).font(.caption)
+                .foregroundStyle(old ? Theme.warn : Theme.muted)
         }.card()
+    }
+
+    private var immediate: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Start or stop now", systemImage: "power").font(.headline)
+            Text("Use the car or the official app where supported. Signing in there can sign you out here.")
+                .font(.subheadline).foregroundStyle(Theme.muted)
+            Link("DEEPAL in the App Store ↗", destination: URL(string: "https://apps.apple.com/app/id6470448434")!)
+                .frame(minHeight: 44)
+        }.frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
     private var limitControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Charge limit", systemImage: "battery.75percent").font(.headline)
-            limitContent
-        }.card()
-    }
-
-    private var limitContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("Reported limit", value: battery?.limitPercent.map { "\($0)%" } ?? "Unavailable")
-                .font(.subheadline).foregroundStyle(Theme.muted)
-            if let timestamp = battery?.limitReportedAt, timestamp != model.state?.updatedAt {
-                Text("Limit " + Format.updatedAgo(timestamp)).font(.caption).foregroundStyle(Theme.muted)
+            HStack {
+                Label(listed ? "Charge limit" : "Plan a charge", systemImage: "battery.75percent").font(.headline)
+                Spacer()
+                Text("\(Int(limit))%").font(.title2.bold()).monospacedDigit()
             }
-            if !listed {
-                Text("Your car doesn’t list this feature. It may refuse or ignore a request. Verify any change in the car.")
-                    .font(.footnote).foregroundStyle(Theme.warn)
+            if listed || battery?.limitPercent != nil {
+                LabeledContent("Reported limit", value: battery?.limitPercent.map { "\($0)%" } ?? "Unavailable")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+                if let timestamp = battery?.limitReportedAt, timestamp != model.state?.updatedAt {
+                    Text("Limit " + Format.updatedAgo(timestamp)).font(.caption).foregroundStyle(Theme.muted)
+                }
             }
             HStack {
                 Text("60%")
-                Slider(value: $limit, in: 60...100, step: 5).accessibilityLabel("Requested charge limit")
+                Slider(value: Binding(get: { limit }, set: { value in
+                    selectedLimit = Int(value) == battery?.limitPercent ? nil : value
+                }), in: 60...100, step: 5)
+                    .accessibilityLabel(listed ? "Requested charge limit" : "Estimate to target")
                     .accessibilityValue("\(Int(limit))%")
                 Text("100%")
             }.font(.caption).monospacedDigit()
-            Button {
-                confirmation = Confirmation(title: "Set a \(Int(limit))% charge limit?",
-                    message: listed ? "Charging may stop when the battery reaches this level." : "This is unverified for your car. Check its charging screen after sending.",
-                    actionTitle: "Send to car", command: .chargeLimit(percent: Int(limit), experimental: !listed), key: "battery")
-            } label: { Text("Set limit to \(Int(limit))%").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).disabled(Int(limit) == battery?.limitPercent)
+            estimate
+            if listed {
+                sendLimit
+            } else {
+                Text("Estimate only. This car hasn’t reported support for a remote limit. Moving the slider won’t stop charging.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+                if !ConfigStore.isCommunity {
+                    DisclosureGroup("Experimental charge limit") { sendLimit.padding(.top, 10) }
+                }
+            }
+        }.card()
+    }
+
+    @ViewBuilder private var estimate: some View {
+        if let percent = battery?.percent, (0...100).contains(percent) {
+            if percent >= limit {
+                Text("Last reported level is already at or above this target.").font(.subheadline)
+            } else if let rate = model.energy.log.rate,
+                      let amount = rate.chargeEstimate(from: percent, to: Int(limit), dc: battery?.chargeState == .chargingDC) {
+                let kWh = amount.kWh.formatted(.number.precision(.fractionLength(0...2))) + " kWh"
+                Text([kWh, amount.cost?.formatted(.currency(code: rate.currency))].compactMap { $0 }.joined(separator: " · "))
+                    .font(.headline).monospacedDigit()
+                Text("Estimate from \(Format.percent(percent)) before charging losses." +
+                     (battery?.chargeState == .chargingDC ? " DC rate." : " Standard rate.") +
+                     (amount.cost == nil ? " Set a price in Energy for cost." : ""))
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            } else {
+                Text("Set battery size and electricity rate in Energy for estimates.").font(.footnote).foregroundStyle(Theme.muted)
+            }
+        } else {
+            Text("Waiting for a battery reading to estimate energy.").font(.footnote).foregroundStyle(Theme.muted)
         }
+    }
+
+    private var sendLimit: some View {
+        Button {
+            confirmation = Confirmation(title: "Set charge limit to \(Int(limit))%?",
+                message: listed ? "The car may stop charging at this level. Verify the reported limit after sending." :
+                    "Your car doesn’t list this feature and may ignore it. Verify the limit in the car.",
+                actionTitle: "Send to car", command: .chargeLimit(percent: Int(limit), experimental: !listed), key: "battery")
+        } label: { Text("Set limit to \(Int(limit))%").frame(maxWidth: .infinity) }
+        .buttonStyle(.borderedProminent)
+        // A cached limit can match the desired value after the car has changed.
+        .disabled(busy || model.state?.session != .ok)
     }
 
     private func clock(_ date: Date) -> String {

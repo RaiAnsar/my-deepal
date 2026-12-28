@@ -3,25 +3,38 @@ import SwiftUI
 
 struct ElectricitySettings: View {
     let energy: EnergyModel
+    let batteryOnly: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var capacity: String
     @State private var price: String
+    @State private var dcPrice: String
     @State private var currency: String
+    @State private var tank: String
+    @State private var petrol: String
 
-    init(energy: EnergyModel) {
+    init(energy: EnergyModel, batteryOnly: Bool) {
+        self.batteryOnly = batteryOnly
         self.energy = energy
         let rate = energy.log.rate
         let style = Decimal.FormatStyle.number.grouping(.never).precision(.fractionLength(0...16))
         _capacity = State(initialValue: rate.map { $0.capacity.formatted(.number.grouping(.never).precision(.fractionLength(0...12))) } ?? "")
         _price = State(initialValue: rate?.price?.formatted(style) ?? "")
+        _dcPrice = State(initialValue: rate?.dcPrice?.formatted(style) ?? "")
         _currency = State(initialValue: rate?.currency ?? Locale.current.currency?.identifier ?? "PKR")
+        _tank = State(initialValue: rate?.tankCapacity?.formatted(.number.grouping(.never).precision(.fractionLength(0...12))) ?? "")
+        _petrol = State(initialValue: rate?.fuelPrice?.formatted(style) ?? "")
     }
 
     private var rate: ElectricityRate? {
         guard let kWh = ElectricityRate.parse(capacity) else { return nil }
         let amount = ElectricityRate.parse(price)
-        guard price.isEmpty || amount != nil else { return nil }
-        return ElectricityRate(capacity: NSDecimalNumber(decimal: kWh).doubleValue, price: amount, currency: currency)
+        let fast = ElectricityRate.parse(dcPrice)
+        let litres = ElectricityRate.parse(tank)
+        let fuelAmount = ElectricityRate.parse(petrol)
+        guard dcPrice.isEmpty || fast != nil, price.isEmpty || amount != nil, tank.isEmpty || litres != nil,
+              petrol.isEmpty || fuelAmount != nil else { return nil }
+        return ElectricityRate(capacity: NSDecimalNumber(decimal: kWh).doubleValue, price: amount, currency: currency,
+                               tankCapacity: litres.map { NSDecimalNumber(decimal: $0).doubleValue }, fuelPrice: fuelAmount, dcPrice: fast)
     }
 
     var body: some View {
@@ -40,24 +53,35 @@ struct ElectricitySettings: View {
                     } label: {
                         LabeledContent("Currency", value: currency)
                     }
-                    field("Price per kWh", currency, $price)
+                    field("AC and driving per kWh", currency, $price)
+                    field("DC per kWh", currency, $dcPrice)
                 } header: {
                     Text("Electricity")
                 } footer: {
-                    Text("Leave the price blank to track energy alone. Enter 0 for free electricity. Changing the rate recalculates all estimates in the selected currency.")
+                    Text("Leave prices blank to track energy alone or enter 0 for free charging. Changing a rate keeps previous purchase prices in this currency. You can edit each purchase in Energy. Drives use standard electricity and fuel prices.")
+                }
+                if !batteryOnly {
+                    Section {
+                        field("Fuel tank capacity", "L", $tank)
+                        field("Price per litre", currency, $petrol)
+                    } header: {
+                        Text("Petrol")
+                    } footer: {
+                        Text("Enter the tank capacity for your car and the price you paid per litre. Fuel estimates use changes in the fuel gauge, including possible refills.")
+                    }
                 }
                 if let rate {
                     if let amount = rate.cost(points: 100) {
-                        LabeledContent("Full battery", value: amount.formatted(.currency(code: currency)))
+                        LabeledContent("Full battery (AC)", value: amount.formatted(.currency(code: currency)))
                             .monospacedDigit()
                     }
-                } else if !capacity.isEmpty || !price.isEmpty {
-                    Text("Enter a capacity above zero and a price of zero or more. Use numbers without thousands separators.")
+                } else if !capacity.isEmpty || !price.isEmpty || !dcPrice.isEmpty || !tank.isEmpty || !petrol.isEmpty {
+                    Text("Enter capacities above zero and prices of zero or more. Use numbers without thousands separators.")
                         .foregroundStyle(Theme.warn)
                 }
                 if let message = energy.storageError { Text(message).foregroundStyle(Theme.warn) }
             }
-            .navigationTitle("Electricity cost")
+            .navigationTitle("Energy costs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

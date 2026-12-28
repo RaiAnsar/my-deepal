@@ -11,5 +11,8 @@
   },
   "devDependencies": {
     "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "libphonenumber-js": "1.13.19"
   }
 }

@@ -24,7 +24,7 @@ Check your Deepal’s range, warm the cabin, follow a charge and see what each d
 
 **Updating?** Install over the existing app on the same phone to keep Energy history. Avoid uninstalling, clearing storage or choosing **Sign out and delete data**. [How Android transfers older logs](docs/COMMUNITY.md#app-updates)
 
-> The screenshots and features here cover **iPhone build 25** and **[Android beta 13](https://github.com/RaiAnsar/my-deepal/releases/tag/v1.0.0-beta.13)**. The source on `main` predates these releases and still contains the Android beta 3 WebView client. Use the downloads above for the native dashboard.
+> **Source for [Android beta 13](https://github.com/RaiAnsar/my-deepal/releases/tag/v1.0.0-beta.13), iPhone build 25 and the Worker** · [Browse the matching snapshot](https://github.com/RaiAnsar/my-deepal/tree/source-android-13-ios-25) or [download the source ZIP](https://github.com/RaiAnsar/my-deepal/archive/refs/tags/source-android-13-ios-25.zip). GitHub’s automatic archives on the original beta 13 release point to older code.
 
 ## Find your way around
 
@@ -112,7 +112,7 @@ Changan allows one active session per account. The Worker can refresh that sessi
 
 ```
 .
-├── android/                # Earlier Android WebView app and APK build script
+├── android/                # Native Java app, widgets, migration, tests and APK build script
 ├── service/                # Cloudflare Worker + Durable Object (Node.js / ESM)
 │   ├── src/                # HTTP API, Durable Object, alert rules, APNs, Live Activities
 │   ├── src/deepal/         # Changan REST & MQTT 5 client (MIT, from homey-deepal)
@@ -132,7 +132,7 @@ Changan allows one active session per account. The Worker can refresh that sessi
 
 ## Quick Start (Self-Hosting)
 
-These steps use the version in this checkout. The private Worker supports a browser and an iPhone Debug build. The [Android build notes](docs/COMMUNITY.md#building-the-android-client) describe the older client in this tree.
+The private Worker supports the browser dashboard and an iPhone Debug build. The [native Android client](docs/COMMUNITY.md#building-the-android-client) connects to the hosted Worker.
 
 ### Prerequisites
 
@@ -204,7 +204,7 @@ Select your iPhone as the destination in Xcode and run the **Debug** configurati
 
 ### 3. Sign In Once
 
-Open **My Deepal** in the private iPhone build. Choose the gateway and sales country for your account and enter the registered email address. Confirm the latest email code. Signing in may end another Changan session. If supported, use a separate account with shared vehicle access.
+Open **My Deepal** in the private iPhone build. Choose the server and country for your account, enter your registered email address or phone number, then confirm the latest code. Signing in may end another Changan session. If supported, use a separate account with shared vehicle access.
 
 On a private installation, save your 6-digit remote-control PIN under **Settings → Control PIN**. The private service verifies it and keeps it in your Durable Object. The hosted app uses a different [vehicle access flow](docs/COMMUNITY.md#vehicle-access).
 

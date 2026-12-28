@@ -16,9 +16,11 @@ class DeepalError extends Error {
 class DeepalConnectionError extends DeepalError {}
 class DeepalAPIError extends DeepalError {}
 class DeepalAuthError extends DeepalError {}
+class DeepalIncompleteLoginError extends DeepalAuthError {}
 class DeepalSessionInvalidated extends DeepalAuthError {}
 class DeepalRateLimitError extends DeepalAPIError {}
 class DeepalCommandAuthError extends DeepalAPIError {}
+class DeepalCommandSigningError extends DeepalCommandAuthError {}
 class DeepalCommandNotReady extends DeepalError {}
 
 module.exports = {
@@ -26,8 +28,10 @@ module.exports = {
   DeepalConnectionError,
   DeepalAPIError,
   DeepalAuthError,
+  DeepalIncompleteLoginError,
   DeepalSessionInvalidated,
   DeepalRateLimitError,
   DeepalCommandAuthError,
+  DeepalCommandSigningError,
   DeepalCommandNotReady,
 };

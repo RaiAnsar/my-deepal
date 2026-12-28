@@ -38,7 +38,7 @@ public struct ConfigStore: Sendable {
 
     public func clearAccess() {
         guard Self.isCommunity else { return }
-        for key in [Key.cachedState, Key.cachedAt, Key.presets] { defaults.removeObject(forKey: scoped(key)) }
+        for key in [Key.cachedState, Key.cachedAt, Key.widgetReport, Key.presets] { defaults.removeObject(forKey: scoped(key)) }
         defaults.removeObject(forKey: Self.marker)
         SecItemDelete(keychain as CFDictionary)
     }
@@ -77,6 +77,7 @@ public struct ConfigStore: Sendable {
         static let buildToken = "service.token.build"
         static let overrideURL = "service.url.override"
         static let overrideToken = "service.token.override"
+        static let widgetReport = "widget.report"
         static let cachedState = "state.cached.json"
         static let cachedAt = "state.cached.at"
         static let presets = "presets.cached"
@@ -86,6 +87,8 @@ public struct ConfigStore: Sendable {
 
     /// Copy the values compiled into Info.plist. Called on every launch; it never touches the owner's overrides.
     public func saveBuildValues(url: String?, token: String?) {
+        let previous = config
+        defer { invalidateOldReports(previous) }
         let d = defaults
         d.set(Self.clean(url), forKey: Key.buildURL)
         d.set(Self.clean(token), forKey: Key.buildToken)
@@ -96,12 +99,20 @@ public struct ConfigStore: Sendable {
 
     public var overrideURL: String {
         get { defaults.string(forKey: Key.overrideURL) ?? "" }
-        nonmutating set { defaults.set(Self.clean(newValue), forKey: Key.overrideURL) }
+        nonmutating set {
+            let previous = config
+            defaults.set(Self.clean(newValue), forKey: Key.overrideURL)
+            invalidateOldReports(previous)
+        }
     }
 
     public var overrideToken: String {
         get { defaults.string(forKey: Key.overrideToken) ?? "" }
-        nonmutating set { defaults.set(Self.clean(newValue), forKey: Key.overrideToken) }
+        nonmutating set {
+            let previous = config
+            defaults.set(Self.clean(newValue), forKey: Key.overrideToken)
+            invalidateOldReports(previous)
+        }
     }
 
     public var effectiveURLString: String { overrideURL.isEmpty ? buildURL : overrideURL }
@@ -119,7 +130,16 @@ public struct ConfigStore: Sendable {
         return ServiceConfig(baseURL: url, token: effectiveToken)
     }
 
+    private func invalidateOldReports(_ previous: ServiceConfig?) {
+        guard !Self.isCommunity, previous != config else { return }
+        for key in [Key.cachedState, Key.cachedAt, Key.widgetReport] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     public func clearOverrides() {
+        let previous = config
+        defer { invalidateOldReports(previous) }
         defaults.removeObject(forKey: Key.overrideURL)
         defaults.removeObject(forKey: Key.overrideToken)
     }
@@ -144,7 +164,7 @@ public struct ConfigStore: Sendable {
 
     // MARK: Cached state (for the widget, the intents and a fast first paint)
 
-    public struct CachedState: Sendable {
+    public struct CachedState: Sendable, Codable {
         public var state: ServiceState
         public var savedAt: Date
     }
@@ -161,6 +181,40 @@ public struct ConfigStore: Sendable {
         guard let data = d.data(forKey: scoped(Key.cachedState)), let state = try? JSONDecoder().decode(ServiceState.self, from: data) else { return nil }
         let at = d.double(forKey: scoped(Key.cachedAt))
         return CachedState(state: state, savedAt: Date(timeIntervalSince1970: at))
+    }
+
+    // Keep extension reads out of the app's state and history. The installation marker
+    // changes on sign-in. Capture the destination before awaiting any network work.
+    private var widgetKey: String { scoped(Key.widgetReport) }
+
+    public func widgetSnapshot() -> CachedState? {
+        guard let config else { return nil }
+        let result = widgetCache(key: widgetKey)
+        return self.config == config ? result : nil
+    }
+
+    private func widgetCache(key: String) -> CachedState? {
+        let data = defaults.data(forKey: key)
+        let widget = data.flatMap { try? JSONDecoder().decode(CachedState.self, from: $0) }
+        return WidgetReport.latest(cachedState(), widget)
+    }
+
+    public func refreshWidget() async -> CachedState? {
+        let key = widgetKey
+        guard let config, key == widgetKey else { return nil }
+        let cached = widgetCache(key: key)
+        let result = await WidgetReport.refresh(cached: cached, now: Date()) {
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            return try await APIClient(config: config, session: session).widgetState()
+        }
+        guard self.config == config, key == widgetKey else { return nil }
+        let latest = WidgetReport.latest(widgetCache(key: key), result)
+        if let latest, let data = try? JSONEncoder().encode(latest) {
+            defaults.set(data, forKey: key)
+        }
+        guard self.config == config, key == widgetKey else { return nil }
+        return latest?.state.session == .ok ? latest : nil
     }
 
     // MARK: Presets (so a Siri request does not need a settings round trip)

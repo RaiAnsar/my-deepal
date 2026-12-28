@@ -46,10 +46,10 @@ protocol ServiceAPI: Sendable {
     func settings() async throws -> ServiceSettings
     func updateSettings(_ patch: SettingsPatch) async throws -> ServiceSettings
     func setPIN(_ pin: String) async throws
-    func requestLoginCode(email: String, region: AccountRegion) async throws -> String
+    func requestLoginCode(contact: APIClient.LoginContact, region: AccountRegion) async throws -> String
     func verifyLogin(code: String, challenge: String?) async throws -> ServiceState
     func registerDevice(token: String, environment: String, liveActivityStartToken: String?) async throws
-    func registerLiveActivity(token: String, environment: String?) async throws
+    func registerLiveActivity(token: String, environment: String?, deviceToken: String?) async throws
 }
 
 extension APIClient: ServiceAPI {}

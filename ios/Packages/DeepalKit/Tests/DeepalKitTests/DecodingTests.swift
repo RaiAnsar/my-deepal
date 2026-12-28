@@ -3,6 +3,13 @@ import Testing
 @testable import DeepalKit
 
 @Suite struct DecodingTests {
+    @Test func supportReportIsOptional() throws {
+        let data = Data(#"{"session":"ok","supportReport":"Live same timestamp\nCloud older"}"#.utf8)
+        let state = try JSONDecoder().decode(ServiceState.self, from: data)
+        #expect(state.supportReport == "Live same timestamp\nCloud older")
+        #expect(try Fixtures.state().supportReport == nil)
+    }
+
     @Test func stateFixtureDecodes() throws {
         let s = try Fixtures.state()
         #expect(s.session == .ok)
@@ -131,6 +138,15 @@ import Testing
         #expect(!e[1].isUrgent)
     }
 
+    @Test func repeatedAlertCategoriesKeepDistinctOccurrences() {
+        let oldest = ServiceEvent(t: 100, id: "charge_started", title: "Charging started")
+        let latest = ServiceEvent(t: 300, id: "charge_started", title: "Charging resumed")
+        let stopped = ServiceEvent(t: 200, id: "charge_stopped", title: "Charging stopped")
+        let events = ServiceEvent.recentUnique([oldest, latest, stopped, latest, oldest])
+        #expect(events == [latest, stopped, oldest])
+        #expect(Set(events).count == 3)
+    }
+
     @Test func withoutAListEveryControlStaysExceptTheChargeLimit() {
         let unknown = ServiceState()
         for feature in Feature.allCases where feature != .chargeLimit { #expect(unknown.supports(feature)) }
@@ -144,5 +160,65 @@ import Testing
         #expect(!partial.supports(.seatHeatPassenger))
         #expect(partial.supports(.steeringHeat))
         #expect(partial.supports(.chargeLimit))
+    }
+}
+
+@Suite struct VehicleDisplayTests {
+    @Test func batteryOnlyRequiresEvidenceAndHonoursMode() throws {
+        var s = try Fixtures.state()
+        var log = EnergyLog()
+        s.fuel = nil
+        s.capabilities = nil
+        #expect(!log.batteryOnly(for: s))
+        s.capabilities = .init()
+        s.capabilities?.fuel = true
+        #expect(!log.batteryOnly(for: s))
+        s.capabilities?.fuel = false
+        #expect(log.batteryOnly(for: s))
+        s.fuel = try JSONDecoder().decode(ServiceState.Fuel.self, from: Data(#"{"percent":0}"#.utf8))
+        #expect(!log.batteryOnly(for: s))
+        s.fuel = nil
+        let t = Int(Date().timeIntervalSince1970)
+        log.merge([.init(t: t, percent: 80, power: false, charge: .unplugged, fuelPercent: 20)])
+        #expect(!log.batteryOnly(for: s))
+        log.powertrain = .batteryOnly
+        let copy = try JSONDecoder().decode(EnergyLog.self, from: JSONEncoder().encode(log))
+        #expect(copy.batteryOnly(for: s))
+        #expect(copy.readings == log.readings)
+        log.powertrain = .rangeExtender
+        #expect(!log.batteryOnly(for: s))
+    }
+
+    @Test func motionRequiresFreshActiveCharge() throws {
+        var s = try Fixtures.state()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        s.updatedAt = 1_800_000_000
+        s.battery?.plugged = true
+        s.battery?.percent = 42
+        s.battery?.charging = true
+        for mode in [ChargeState.chargingAC, .chargingDC] {
+            s.battery?.chargeState = mode
+            #expect(s.showsChargeFlow(at: now))
+        }
+        #expect(!s.showsChargeFlow(at: now.addingTimeInterval(Format.staleAfter + 1)))
+        #expect(!s.showsChargeFlow(at: now.addingTimeInterval(-1)))
+        s.battery?.charging = false
+        #expect(!s.showsChargeFlow(at: now))
+        s.battery?.charging = true
+        s.battery?.percent = 100
+        #expect(!s.showsChargeFlow(at: now))
+        s.battery?.percent = nil
+        #expect(!s.showsChargeFlow(at: now))
+        s.battery?.percent = 42
+        for mode in [ChargeState.scheduled, .plugged, .unplugged] {
+            s.battery?.chargeState = mode
+            #expect(!s.showsChargeFlow(at: now))
+        }
+        s.session = .expired
+        s.battery?.chargeState = .chargingAC
+        #expect(!s.showsChargeFlow(at: now))
+        s.session = .ok
+        s.updatedAt = nil
+        #expect(!s.showsChargeFlow(at: now))
     }
 }

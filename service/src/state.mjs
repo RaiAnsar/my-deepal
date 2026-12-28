@@ -9,6 +9,31 @@ const MIN_CHARGE_A = 0.5;
 // Flags from a car that has not reported for this long are no reason to read fast.
 const FRESH_S = 900;
 
+// A successful fetch can repeat an hours-old vehicle timestamp.
+export function reportAge(at, now) {
+  if (!Number.isSafeInteger(at) || at <= 0 || at > now) return 'unknown';
+  const age = now - at;
+  if (age < FRESH_S) return 'fresh';
+  if (age < 3600) return '15mTo1h';
+  if (age < 5 * 3600) return '1hTo5h';
+  return '5hPlus';
+}
+
+// Apply at read time so a cached report ages out even when polling stops.
+export function hasFreshAccess(state, now) {
+  const at = state?.accessReportedAt;
+  return reportAge(at,now) === 'fresh' && Number.isSafeInteger(state.updatedAt) &&
+    state.updatedAt >= at && state.updatedAt <= now;
+}
+
+export function displayedLock(state, now) {
+  return hasFreshAccess(state, now) ? state.locked ?? null : null;
+}
+
+export function unknownOpenings() {
+  return { doors: null, hood: null, windows: null, windowsUncertain: true, windowsConflict: false, trunk: null };
+}
+
 const round = (value, digits = 0) => (value === null || value === undefined ? null : Number(value.toFixed(digits)));
 const num = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const pick = (...values) => values.find(v => v !== null && v !== undefined) ?? null;
@@ -52,6 +77,25 @@ function tire(live, rest, position) {
   return { bar: data.pressureBar, alarm: data.alarm === null ? null : data.alarm !== 0 };
 }
 
+function tireReadings(live, rest) {
+  const readings = {
+    frontLeft: tire(live, rest, 'frontLeft'),
+    frontRight: tire(live, rest, 'frontRight'),
+    rearLeft: tire(live, rest, 'rearLeft'),
+    rearRight: tire(live, rest, 'rearRight'),
+  };
+  // Some reports temporarily send four zeros. Keep explicit vehicle alarms
+  // but don't create or clear pressure alerts from an unavailable set.
+  const wheels = Object.values(readings);
+  if (wheels.every(wheel => wheel.bar === 0)) {
+    for (const wheel of wheels) {
+      wheel.bar = null;
+      if (!wheel.alarm) wheel.alarm = null;
+    }
+  }
+  return readings;
+}
+
 /**
  * @param {object} input
  * @param {object|null} input.live  parsed MQTT condition, or null when the car did not answer
@@ -59,9 +103,71 @@ function tire(live, rest, position) {
  * @param {object|null} input.prev  the previous state
  * @param {number} input.now        seconds
  */
-export function buildState({ live, rest, prev, now }) {
+export function buildState(input) {
+  return resolveReadings(input).state;
+}
+
+// While two feeds are paired, compare subsequent packets against their own clock.
+export const liveBaseline = state => state?.pairedLiveAt ?? state?.updatedAt;
+
+// Only a real vehicle packet can establish access, drive and timer evidence on MQTT cars.
+export function resolveReadings({ live, rest, prev, now, mqttExpected = false, receivedAt = now }) {
+  if (mqttExpected) {
+    const valid = (packet, tolerance = 0) => !packet?.raw?.timeEstimated && Number.isSafeInteger(packet?.lastUpdated) &&
+      packet.lastUpdated > 0 && packet.lastUpdated <= receivedAt + tolerance;
+    // A wake reply may lead our clock slightly. It cannot confirm access until coherent.
+    if (!valid(live, 30) || live.lastUpdated < liveBaseline(prev)) live = null;
+    if (!valid(rest)) {
+      // A first, undated snapshot is useful for display only. Never advance a known time with it.
+      rest = rest && !live && !prev?.updatedAt ? { ...rest, lastUpdated:null } : null;
+    }
+    const latest = Math.max(rest?.lastUpdated ?? 0, prev?.updatedAt ?? 0);
+    if (live && latest > live.lastUpdated) {
+      // Two groups from one exchange can differ by a few seconds. Keep the actual
+      // drive sample intact and the access group's own time, never the cloud time.
+      if (latest - live.lastUpdated <= 20 && receivedAt - live.lastUpdated < AWAKE_WINDOW_S) {
+        const historyState = snapshot({live, rest, prev, now, mqttExpected, receivedAt});
+        // A later lock report can arrive between the two clocks even when
+        // the cloud is unavailable. Keep the newer dashboard measurements.
+        const cloud = latest === prev?.updatedAt ? prev :
+          snapshot({live:null, rest, prev:historyState, now, mqttExpected, receivedAt});
+        const {awake, locked, openings, accessReportedAt} = historyState;
+        return {live, historyState, cloudLeads:true, state:{
+          ...cloud, polledAt:now, pairedLiveAt:live.lastUpdated, awake, locked, openings, accessReportedAt,
+        }};
+      }
+      live = null;
+    }
+  }
+  const state = snapshot({live, rest, prev, now, mqttExpected, receivedAt});
+  if (mqttExpected && !live && prev?.pairedLiveAt && state?.updatedAt - prev.pairedLiveAt <= 20) {
+    state.pairedLiveAt = prev.pairedLiveAt;
+  }
+  return {live, state};
+}
+
+function snapshot({ live, rest, prev, now, mqttExpected, receivedAt }) {
+  // The S05 REST snapshot can predate the last live report by hours. A
+  // successful read of that snapshot only establishes when we checked.
+  if (mqttExpected && !live && prev?.updatedAt && (!rest?.lastUpdated || rest.lastUpdated <= prev.updatedAt)) {
+    return {
+      ...prev, polledAt: now, awake: false, accessReportedAt: null, locked: null,
+      openings: unknownOpenings(),
+    };
+  }
   const main = live || rest;
-  if (!main) return prev ? { ...prev, polledAt: now, awake: false } : null;
+  if (!main) return prev ? { ...prev, polledAt: now, awake: false, accessReportedAt: null } : null;
+
+  // A sleeping S05 may still have an older REST snapshot. Never combine
+  // access readings from that snapshot or the previous state with a live poll.
+  const at = main.accessTime;
+  // An unrelated packet may have a slightly later vehicle timestamp.
+  // A large gap means a stale group, even within the same MQTT exchange.
+  const coherent = Number.isSafeInteger(at) && Number.isSafeInteger(main.lastUpdated) &&
+    at > 0 && at <= main.lastUpdated && main.lastUpdated - at <= 20;
+  const access = (mqttExpected && !live) || (at != null && !coherent) ? null : main;
+  const accessReportedAt = access && !main.raw?.timeEstimated && coherent &&
+    main.lastUpdated <= receivedAt ? at : null;
 
   const code = chargeCode(live) ?? chargeCode(rest);
   const percent = pick(main.socPercent, prev && prev.battery.percent);
@@ -73,9 +179,9 @@ export function buildState({ live, rest, prev, now }) {
 
   const limitSource = rest?.chargeLimitPercent != null ? rest : live?.chargeLimitPercent != null ? live : null;
   const limit = limitSource?.chargeLimitPercent ?? (!rest ? prev?.battery?.limitPercent : null);
-  const limitReportedAt = limitSource ? limitSource.lastUpdated ?? now : prev?.battery?.limitReportedAt;
+  const limitReportedAt = limitSource ? limitSource.lastUpdated ?? null : prev?.battery?.limitReportedAt;
   const schedule = rest ? chargePlan(rest.raw?.charge) : prev?.battery?.schedule;
-  if (schedule && rest) schedule.reportedAt = rest.lastUpdated ?? now;
+  if (schedule && rest) schedule.reportedAt = rest.lastUpdated ?? null;
   const climateSource = typeof live?.climateOn === 'boolean' ? live : typeof rest?.climateOn === 'boolean' ? rest : null;
   const liveRaw = (live && live.raw) || {};
   const fuelRaw = liveRaw.fuel || {};
@@ -112,12 +218,15 @@ export function buildState({ live, rest, prev, now }) {
     },
     fuel: { percent: fuelPercent, rangeKm: fuelRange },
     totalRangeKm: batteryRange === null ? null : batteryRange + (fuelRange || 0),
-    locked: pick(main.locked, prev && prev.locked),
+    accessReportedAt,
+    locked: access?.locked ?? null,
     openings: {
-      doors: main.doorsOpen,
-      windows: main.windowsOpen,
-      trunk: main.trunkOpen,
-      hood: main.hoodOpen,
+      doors: access?.doorsOpen ?? null,
+      windows: access?.windowsOpen ?? null,
+      windowsUncertain: access?.windowsChecked !== true,
+      windowsConflict: access?.windowsConflict === true,
+      trunk: access?.trunkOpen ?? null,
+      hood: access?.hoodOpen ?? null,
     },
     climate: {
       on: pick(climateSource?.climateOn, live ? null : prev?.climate?.on),
@@ -132,12 +241,7 @@ export function buildState({ live, rest, prev, now }) {
       seatVent: { driver: vent('leftFront', 'driver'), passenger: vent('rightFront', 'passenger') },
       steeringWheelHeat: pick(rest && rest.steeringWheelHeat, prev && prev.comfort.steeringWheelHeat),
     },
-    tires: {
-      frontLeft: tire(live, rest, 'frontLeft'),
-      frontRight: tire(live, rest, 'frontRight'),
-      rearLeft: tire(live, rest, 'rearLeft'),
-      rearRight: tire(live, rest, 'rearRight'),
-    },
+    tires: tireReadings(live, rest),
     // null means the car has not said (it only reports lights while it is on).
     warnings: (live && live.warningLights) || (prev && prev.warnings) || null,
     keyBatteryLow: pick(live && live.keyBatteryLow, prev && prev.keyBatteryLow),

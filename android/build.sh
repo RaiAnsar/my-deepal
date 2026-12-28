@@ -19,7 +19,9 @@ mkdir -p "$temp/classes" "$temp/res/drawable-nodpi"
 cp -R res/. "$temp/res/"
 cp ../service/public/icon.png "$temp/res/drawable-nodpi/icon.png"
 "$tools/aapt2" compile --dir "$temp/res" -o "$temp/res.zip"
-"$tools/aapt2" link -I "$platform" --java "$temp" --manifest AndroidManifest.xml -A ../service/public -o "$temp/app.apk" "$temp/res.zip"
+mkdir "$temp/assets"
+cp -R ../service/public/{car-top.png,s05} "$temp/assets/"
+"$tools/aapt2" link -I "$platform" --java "$temp" --manifest AndroidManifest.xml -A "$temp/assets" -o "$temp/app.apk" "$temp/res.zip"
 javac --release 11 -classpath "$platform" -d "$temp/classes" src/*.java "$temp"/com/acefina/mydeepal/community/R.java
 "$tools/d8" --lib "$platform" --release --min-api 29 --output "$temp" "$temp"/classes/com/acefina/mydeepal/community/*.class
 (cd "$temp" && zip -q app.apk classes.dex)

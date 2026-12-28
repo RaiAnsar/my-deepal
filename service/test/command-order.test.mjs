@@ -21,7 +21,7 @@ async function loadCar(t) {
 test('a stop follows a slow start exactly once, even after the first caller returns', { skip: !mod.registerHooks }, async t => {
   const Car = await loadCar(t);
   const background = [];
-  const car = new Car({ waitUntil: task => background.push(task) }, {});
+  const car = new Car({ storage:new Map(), waitUntil: task => background.push(task) }, {});
   const sent = [];
   let release;
   const start = new Promise(resolve => { release = resolve; });
@@ -109,8 +109,43 @@ test('a Stop network error waits for one read before warning, with no wake or re
       assert.equal(climate.confirmedRequestId,pending.climateRequestId);
     } else {
       assert.equal(climate.failedRequestId,pending.climateRequestId,scenario);
+      assert.equal(car.store.get('lastClimate').failure,scenario === 'refused' ? 'refused' : 'network');
       assert.equal(alerts.length,1,scenario);
       assert.equal(alerts[0].id,'command_failed');
     }
+  }
+});
+
+test('delayed window failures expose only a short numeric code and the requested direction', { skip: !mod.registerHooks }, async t => {
+  const Car = await loadCar(t);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1700000000000});
+  for (const [open,code,suffix] of [[true,1032,' (1032)'],[false,'-1',' (-1)'],[false,'sensitive text','']]) {
+    const messages=[], background=[], sent=[];
+    const car=new Car({storage:{get:key=>key==='state'?{updatedAt:Date.now()/1000}:undefined},
+      waitUntil:task=>background.push(task)},{});
+    car.hosted=true;
+    car.vehicle=async()=>({carId:'fixture'});
+    car.capabilities=async()=>({windows:true});
+    car.getSettings=async()=>({alerts:{command_failed:true}});
+    car.getState=async()=>({});
+    car.notify=async alert=>messages.push(alert);
+    car.wake=async()=>assert.fail('unexpected wake');
+    car.append=async()=>{};
+    car.client=async()=>({
+      setWindows:async (_,value)=>{ sent.push(value);return 'fixture'; },
+      waitForCommand:async()=>{
+        await new Promise(resolve=>setTimeout(resolve,20000));
+        return {status:'failed',message:'sensitive text',raw:{resultCode:code}};
+      },
+    });
+    const pending=car.performCommand({type:'windows',open,waitSeconds:15},undefined,null,{rcToken:'fixture'});
+    await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(15000);
+    assert.equal((await pending).result,'pending');
+    t.mock.timers.tick(5000);
+    await Promise.all(background);
+    assert.deepEqual(sent,[open]);
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].body,(open?'Open':'Close')+' windows · Changan reported a failure'+suffix);
   }
 });

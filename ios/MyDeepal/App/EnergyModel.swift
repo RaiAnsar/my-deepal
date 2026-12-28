@@ -21,7 +21,8 @@ final class EnergyModel {
         #if DEBUG
         if AppEnvironment.isFixtureMode {
             if !ProcessInfo.processInfo.arguments.contains("unpriced") {
-                log.rate = ElectricityRate(capacity: 27.28, price: 48.5, currency: "PKR")
+                log.rate = ElectricityRate(capacity: 27.28, price: 48.5, currency: "PKR",
+                                           tankCapacity: 44.9, fuelPrice: 301)
             }
             return
         }
@@ -102,8 +103,18 @@ final class EnergyModel {
         }
     }
 
+    func setPowertrain(_ choice: Powertrain) {
+        log.powertrain = choice == .automatic ? nil : choice
+        save()
+    }
+
+    func setPrice(_ price: Decimal?, for purchase: EnergyLog.Purchase) {
+        log.setPrice(price, for: purchase)
+        save()
+    }
+
     func setRate(_ rate: ElectricityRate) {
-        log.rate = rate
+        log.updateRate(rate)
         save()
     }
 
@@ -112,6 +123,33 @@ final class EnergyModel {
         visits = log.visits
         save()
     }
+
+    #if DEBUG
+    /// Only the private build can initiate a copy. A hosted sign-in never scans
+    /// for or imports another service's records.
+    func copyToTestFlight() -> String {
+        guard !ConfigStore.isCommunity, !AppEnvironment.isFixtureMode,
+              let file, file.lastPathComponent.hasPrefix("energy-"), !unreadable, storageError == nil else {
+            return "Check that your Xcode Energy history is saved and try again."
+        }
+        do {
+            let targets = try EarlierSignIns.files()
+            guard targets.count == 1, let target = targets.first else {
+                return "This iPhone needs exactly one saved TestFlight Energy log. Keep your existing logs and check which account you used in TestFlight."
+            }
+            let count = try EnergyLog.copyHistory(from: file, to: target)
+            return "Your TestFlight history now has \(count) readings. Install the update over this app and use the same account."
+        } catch EnergyLog.TransferError.insufficientOverlap {
+            return "The histories need matching readings at two different odometer values. Back up both logs before switching builds."
+        } catch EnergyLog.TransferError.conflictingRate {
+            return "Energy costs differ between builds. Check the prices and capacities in Energy costs before copying."
+        } catch EnergyLog.TransferError.conflictingSettings {
+            return "Check the powertrain and corrected drives in both histories. Copying could change a drive you marked."
+        } catch {
+            return "Couldn’t safely combine these histories. Both logs are intact."
+        }
+    }
+    #endif
 
     private func save() {
         guard let file, !unreadable else { return }
@@ -130,7 +168,7 @@ final class EnergyModel {
 /// sign-ins on this device. Private builds use a separate file and key prefix.
 @MainActor
 enum EarlierSignIns {
-    private static func files() throws -> [URL] {
+    fileprivate static func files() throws -> [URL] {
         let directory = URL.applicationSupportDirectory
         let urls: [URL]
         do { urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }

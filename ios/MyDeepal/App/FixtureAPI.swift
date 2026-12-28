@@ -17,17 +17,32 @@ actor FixtureAPI: ServiceAPI {
         let now = Int(Date().timeIntervalSince1970)
         state.updatedAt = now - 130
         state.polledAt = now - 128
+        state.climateTimer = .init(status: "idle")
         state.vehicle?.imageUrl = nil // the fixture's address is a dead placeholder; show the symbol fallback at once
         // -fixtureVariant <name> shows the other states of the screen: expired, none, empty, error, stale, alarm,
         // full (a car with no function list, so every control shows) and parked (unplugged, seats in use).
         let args = ProcessInfo.processInfo.arguments
         variant = args.firstIndex(of: "-fixtureVariant").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         switch variant {
+        case "bev":
+            state.capabilities = state.capabilities ?? .init()
+            state.capabilities?.fuel = false
+            state.fuel = nil
+            state.totalRangeKm = state.battery?.rangeKm
+            state.battery?.chargeState = .chargingDC
+            state.battery?.plugged = true
+            state.battery?.charging = true
+            state.battery?.percent = 63
         case "expired": state.session = .expired
         case "none": state = ServiceState(); state.session = SessionStatus.none
         case "empty": state = ServiceState(); state.session = .ok; state.vehicle = ServiceState.Vehicle()
         case "stale": state.updatedAt = now - 3 * 3600
         case "full": state.capabilities = nil
+        case "windowConflict", "windowUnknown":
+            state.capabilities = nil
+            state.openings?.windowsUncertain = true
+            state.openings?.windowsConflict = variant == "windowConflict"
+            state.openings?.windows = nil
         case "parked":
             state.battery?.charging = false
             state.battery?.chargeState = .unplugged
@@ -66,6 +81,7 @@ actor FixtureAPI: ServiceAPI {
         default: break
         }
         state.climate?.reportedAt = state.updatedAt
+        state.accessReportedAt = state.updatedAt
         state.region = AccountRegion(country: "PK", environment: "release_ase")
         if variant == "charging" {
             state.capabilities?.chargeLimit = true
@@ -86,7 +102,12 @@ actor FixtureAPI: ServiceAPI {
     func command(_ command: Command, waitSeconds: Int?) async throws -> CommandResponse {
         try? await Task.sleep(for: .milliseconds(600))
         switch command {
+        case let .scheduleClimate(startAt, tempC, minutes):
+            current.climateTimer = .init(status: "scheduled", id: UUID().uuidString, startAt: startAt, tempC: tempC, minutes: minutes)
+        case .cancelClimateTimer:
+            current.climateTimer = .init(status: "idle")
         case let .climate(on, tempC):
+            if !on { current.climateTimer = .init(status: "idle") }
             current.climate?.reportedAt = Int(Date().timeIntervalSince1970) + 1
             current.climate?.on = on
             if let tempC { current.climate?.targetC = Double(tempC) }
@@ -124,6 +145,12 @@ actor FixtureAPI: ServiceAPI {
         if let sampleHistory { return sampleHistory }
         let calendar = Calendar.current
         let now = Date()
+        if variant == "firstCharge" {
+            let row = EnergyReading(t: Int(now.timeIntervalSince1970) - 60, percent: 68, power: false,
+                                    charge: .chargingAC, odometerKm: 1055.9)
+            sampleHistory = [row]
+            return [row]
+        }
         if variant == "fuel" {
             let end = Int(now.timeIntervalSince1970)
             func reading(_ minutes: Int, _ km: Double, _ level: Double, _ fuel: Int,
@@ -218,8 +245,8 @@ actor FixtureAPI: ServiceAPI {
     }
 
     func setPIN(_ pin: String) async throws { current.hasPin = true }
-    func requestLoginCode(email: String, region: AccountRegion) async throws -> String { "fixture" }
+    func requestLoginCode(contact: APIClient.LoginContact, region: AccountRegion) async throws -> String { "fixture" }
     func verifyLogin(code: String, challenge: String?) async throws -> ServiceState { current }
     func registerDevice(token: String, environment: String, liveActivityStartToken: String?) async throws {}
-    func registerLiveActivity(token: String, environment: String?) async throws {}
+    func registerLiveActivity(token: String, environment: String?, deviceToken: String?) async throws {}
 }

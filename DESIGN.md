@@ -5,7 +5,8 @@ Native SwiftUI design system for the **My Deepal** iPhone app (`ios/MyDeepal/`) 
 ## Visual Direction
 
 - **Adaptive Automotive Utility:** Cool mineral daylight palette in Light Mode and obsidian-graphite night palette in Dark Mode, following iPhone appearance (`Match iPhone`) by default with explicit `Light` and `Dark` overrides in Settings.
-- **Vehicle overview** pairs a large combined range and lock status with the layered S05. The status line doubles as a shortcut to mileage. Electric and fuel gauges share one baseline below the car. Charge rate and finish time appear only while plugged in. The Tires button switches to the overhead view and preserves the preference. A pressure alarm overrides the angle until it clears.
+- **Compact** places the layered S05 against a dusk landscape. The range sits above the car, with lock status and report age below. Show open panels only from a current access report. The tire button switches to the overhead view and remembers the preference. A pressure alarm overrides the angle until it clears.
+- **Compact shortcuts** put the available access controls, climate and seats in the first row. Expand the chevron for lights and horn. The temperature tile opens climate controls and the Energy tile opens history. Show a second ring only for vehicles with fuel. Large text uses stacked readings. The charging row opens the charging screen.
 - **Energy history** keeps visits, mileage and the weekly chart on a separate tab. The chart uses teal for net battery use and green for energy added. Visit detail shows the complete interval, with an explicit EV-only switch for drives. The rate editor uses native number entry and a searchable currency list.
 - **Consistent Native Controls:** 100% native iOS 26 controls, Liquid Glass navigation chrome and rounded messages with their own space above the tab bar, and uniform native automotive SF Symbols (no custom wireframe canvases or redundant section subtitles).
 
@@ -30,7 +31,7 @@ Native SwiftUI design system for the **My Deepal** iPhone app (`ios/MyDeepal/`) 
 
 - **Cards (`Theme.cardRadius = 22pt`):** Continuous rounded corners, `Theme.surface` fill, `0.6pt` (`primary @ 6.5%`) border in Light Mode / `0.8pt` (`white @ 8.5%`) machined hairline in Dark Mode, subtle elevation shadow. Optional semantic `borderTint` for active/alert states.
 - **Quick controls** use 52 pt circular buttons with visible action labels on `Theme.ground`. Flagged states layer `Theme.warn` softly over `Theme.surface` so tiles remain crisp without muddying.
-- **Inner Controls (`Theme.controlRadius = 13pt` / `.capsule`):** Preset buttons, unified `− 28° +` temperature capsule stepper, and fixed-width (`minWidth: 82pt`) column-aligned seat level pickers.
+- **Inner controls** use preset buttons, a target temperature dial in Compact, a capsule stepper in other themes and aligned seat level pickers. Keep the measured cabin temperature separate from the target.
 
 ## Typography & Hierarchy
 

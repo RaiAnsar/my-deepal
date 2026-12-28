@@ -18,6 +18,7 @@ enum IntentRunner {
 
     /// Sends the command and answers in a short sentence built from the service's result.
     static func perform(_ command: Command) async -> IntentDialog {
+        if command.protectedAction != nil { return "Open My Deepal to confirm this action with biometrics." }
         guard let client = client() else { return notConfigured }
         do {
             let response = try await client.command(command, waitSeconds: waitSeconds)

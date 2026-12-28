@@ -1,6 +1,7 @@
 import DeepalKit
 import Foundation
 import Observation
+import LocalAuthentication
 import SwiftUI
 import WidgetKit
 import ActivityKit
@@ -24,6 +25,7 @@ final class CarModel {
     private(set) var isConfigured = false
 
     let energy = EnergyModel()
+    var batteryOnly: Bool { energy.log.batteryOnly(for: state) }
     private(set) var diagnostics = DiagnosticsModel.make()
 
     // Alerts and settings
@@ -39,6 +41,9 @@ final class CarModel {
     var toast: Toast?
     var targetC = 24
     var pinPrompt = false
+    var controlAction: ProtectedAction?
+    var usesSecureControls: Bool { ConfigStore.isCommunity && !isSample && !AppEnvironment.isFixtureMode }
+
     var focusAlerts = false
 
     @ObservationIgnored private var api: (any ServiceAPI)?
@@ -106,7 +111,7 @@ final class CarModel {
     // MARK: Reading
 
     /// Re-reads the state (never wakes the car), plus alerts and settings.
-    func load() async {
+    func load(foreground: Bool = false, stateOnly: Bool = false) async {
         guard let api else {
             isConfigured = false
             return
@@ -117,7 +122,12 @@ final class CarModel {
         defer { if id == generation { isLoading = false } }
         do {
             let config = store.config
-            let fresh = try await api.state()
+            let fresh: ServiceState
+            if foreground, let client = api as? APIClient {
+                fresh = try await client.foregroundState()
+            } else {
+                fresh = try await api.state()
+            }
             guard id == generation, config == store.config else { return }
             loadError = nil
             loadErrorIsAuth = false
@@ -126,6 +136,7 @@ final class CarModel {
                 didFirstSuccess = true
                 onFirstSuccess?()
             }
+            if stateOnly { return }
             async let ev: Void = loadEvents(api)
             async let st: Void = loadSettingsIfNeeded(api)
             _ = await (ev, st)
@@ -182,11 +193,15 @@ final class CarModel {
     }
 
     func pollWhileVisible() async {
-        await load()
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(30))
-            if Task.isCancelled { break }
-            await load()
+            await load(foreground: true)
+            if Task.isCancelled { return }
+            // The Worker returns the saved report immediately while a passive check runs.
+            if state?.session == .ok, Date().timeIntervalSince1970 - Double(state?.polledAt ?? 0) >= 90 {
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                await load(stateOnly: true)
+            }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
     }
 
@@ -229,6 +244,10 @@ final class CarModel {
             showToast(text, isError: true)
             return (text, false)
         }
+        if usesSecureControls, let action = command.protectedAction {
+            if controlAction == nil { controlAction = action }
+            return nil
+        }
         let key = key ?? command.type
         guard !busy.contains(key) else { return nil }
         busy.insert(key)
@@ -239,15 +258,20 @@ final class CarModel {
         }
         let config = store.config
         do {
+            if let action = command.protectedAction, !isSample, !AppEnvironment.isFixtureMode {
+                try await ControlKey.authenticate(action, context: LAContext())
+                guard config == store.config else { return nil }
+            }
             let response = try await api.command(command, waitSeconds: wait)
             guard config == store.config else { return nil }
             if command.type == "climate" { climateRequest?.id = response.climateRequestId }
             if let newState = response.state { apply(newState) }
             let text = response.summary(for: command)
-            let ok = response.isDone || response.isPending
+            let checked = command.type == "refresh" && response.ok && response.result == .cooldown
+            let ok = response.isDone || response.isPending || checked
             showToast(text, isError: !ok)
             if response.error == .pinRequired { pinPrompt = true }
-            if command.type != "climate" && (response.isPending || (["refresh", "chargeLimit", "chargeSchedule"].contains(command.type) && response.isDone)) { scheduleFollowUp() }
+            if command.type != "climate" && (response.isPending || (["refresh", "chargeLimit", "chargeSchedule"].contains(command.type) && (response.isDone || checked))) { scheduleFollowUp() }
             return (text, ok)
         } catch is CancellationError {
             return nil
@@ -265,7 +289,7 @@ final class CarModel {
             for delay in [8, 20] {
                 try? await Task.sleep(for: .seconds(delay))
                 if Task.isCancelled { return }
-                await self?.load()
+                await self?.load(stateOnly: true)
             }
         }
     }
@@ -313,7 +337,7 @@ final class CarModel {
             for delay in [5, 6, 10, 15, 25] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, self?.climateRequest == request else { return }
-                await self?.load()
+                await self?.load(stateOnly: true)
             }
             guard !Task.isCancelled, self?.climateRequest == request else { return }
             self?.climateRequest = nil
@@ -381,6 +405,8 @@ final class CarModel {
 
     func savePIN(_ pin: String) async throws {
         guard let api else { throw APIError.notConfigured }
+        guard !ConfigStore.isCommunity else { throw APIError.notConfigured }
+        if !AppEnvironment.isFixtureMode { try await ControlKey.authenticate(.setup, context: LAContext()) }
         try await api.setPIN(pin)
         state?.hasPin = true
         showToast("PIN saved.")
@@ -388,12 +414,12 @@ final class CarModel {
 
     // MARK: Sign-in
 
-    func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
+    func requestLoginCode(contact: APIClient.LoginContact, region: AccountRegion) async throws -> String {
         if ConfigStore.isCommunity {
-            return try await APIClient(config: .onboarding).requestLoginCode(email: email, region: region)
+            return try await APIClient(config: .onboarding).requestLoginCode(contact: contact, region: region)
         }
         guard let api else { throw APIError.notConfigured }
-        return try await api.requestLoginCode(email: email, region: region)
+        return try await api.requestLoginCode(contact: contact, region: region)
     }
 
     private func clearOwner(deleteLocal: Bool = false) async {
@@ -418,6 +444,8 @@ final class CarModel {
         didFirstSuccess = false
         loadError = nil
         focusAlerts = false
+        controlAction = nil
+        ControlKey.forget()
         store.clearAccess()
         api = nil
         // Expiry and grant rotation sign out the UI but preserve local history.

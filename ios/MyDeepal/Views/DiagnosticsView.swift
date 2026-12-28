@@ -3,20 +3,23 @@ import SwiftUI
 
 /// Nearby readings from the car, with a separate on-demand S05 pack snapshot.
 struct DiagnosticsView: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Bindable var model: DiagnosticsModel
     let rate: ElectricityRate?
+    let batteryOnly: Bool
+    var car: CarModel? = nil
     @State private var confirmReset = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 12) { content }
+                VStack(spacing: theme.spacing) { content }
                     .padding(.horizontal, 16)
                     .padding(.top, 2)
                     .padding(.bottom, 28)
             }
-            .background(Theme.ground.ignoresSafeArea())
-            .navigationTitle("Diagnostics")
+            .background(DashboardBackground().ignoresSafeArea())
+            .navigationTitle(theme == .studio ? "Health" : "Diagnostics")
             .toolbarTitleDisplayMode(.inlineLarge)
         }
         .confirmationDialog("Reset the logged drives?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -27,14 +30,31 @@ struct DiagnosticsView: View {
     }
 
     @ViewBuilder private var content: some View {
+        let showTires = theme == .studio && car?.state?.tires != nil
+        if showTires, let car, let state = car.state {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Tire pressure").font(.title2.bold())
+                TimelineView(.periodic(from: .now, by: 60)) { clock in
+                    Text("Last report · " + Format.updatedAgo(state.updatedAt, now: clock.date))
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }
+                TireDiagram(state: state, minBar: car.settings?.tireMinBar)
+            }
+            .card()
+        }
+        if theme == .studio, let car, !car.events.isEmpty {
+            AlertsCard(model: car)
+        }
         if model.phase == .setup {
             VStack(alignment: .leading, spacing: 16) {
-                VehicleArtwork(openings: nil)
-                    .frame(maxHeight: 166)
-                    .frame(maxWidth: .infinity)
-                    .background(LinearGradient(colors: [Theme.surface, Color.accentColor.opacity(0.09)],
-                                               startPoint: .top, endPoint: .bottom))
-                    .accessibilityHidden(true)
+                if !showTires {
+                    VehicleArtwork(openings: nil)
+                        .frame(maxHeight: 166)
+                        .frame(maxWidth: .infinity)
+                        .background(LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
+                                                   startPoint: .top, endPoint: .bottom))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Connect to your car").font(.title2.bold())
                     Text("Plug a Bluetooth LE OBD dongle into the port under the dashboard. Stay near the car with Bluetooth on.")
@@ -52,7 +72,7 @@ struct DiagnosticsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Drive battery and cell voltages", systemImage: "bolt.car.fill")
                 Label("12 V battery and fault codes", systemImage: "minus.plus.batteryblock.fill")
-                Label("Range extender and petrol use", systemImage: "fuelpump.fill")
+                if !batteryOnly { Label("Range extender and petrol use", systemImage: "fuelpump.fill") }
                 HairlineDivider()
                 Text("Read-only. S05 battery data depends on your car and dongle. Scans stay on this iPhone.")
                     .font(.footnote).foregroundStyle(Theme.muted)
@@ -68,8 +88,8 @@ struct DiagnosticsView: View {
             }
             TwelveVoltCard(model: model)
             FaultCodesCard(model: model)
-            if model.phase == .live || model.phase == .asleep { EngineCard(model: model) }
-            if model.phase == .live || model.log.km > 0 || model.trip.seconds > 0 {
+            if !batteryOnly && (model.phase == .live || model.phase == .asleep) { EngineCard(model: model) }
+            if !batteryOnly, model.phase == .live || model.log.km > 0 || model.trip.seconds > 0 {
                 DriveCard(model: model) { confirmReset = true }
             }
         }
@@ -109,17 +129,23 @@ struct DiagnosticsView: View {
 
 /// One line under the title: is the dongle there, and is the car answering.
 private struct LinkLine: View {
+    @Environment(\.dynamicTypeSize) private var size
     let model: DiagnosticsModel
 
     var body: some View {
-        HStack(spacing: 7) {
-            if model.phase == .connecting {
-                ProgressView().controlSize(.mini)
-            } else {
-                Circle().fill(dot).frame(width: 7, height: 7)
+        let layout = size >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 7))
+        layout {
+            HStack(spacing: 7) {
+                if model.phase == .connecting {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+                Text(text)
+                Spacer(minLength: 0)
             }
-            Text(text)
-            Spacer(minLength: 0)
             Label("Read only", systemImage: "lock.fill")
                 .font(.caption.weight(.medium))
         }

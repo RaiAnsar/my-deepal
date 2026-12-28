@@ -5,7 +5,10 @@ import SwiftUI
 struct SeatsCard: View {
     @Bindable var model: CarModel
     let state: ServiceState
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @State private var fitsTwoSeats = false
 
     private var driver: Bool { state.supports(.seatHeatDriver) || state.supports(.seatVentDriver) }
     private var passenger: Bool { state.supports(.seatHeatPassenger) || state.supports(.seatVentPassenger) }
@@ -14,63 +17,73 @@ struct SeatsCard: View {
     var body: some View {
         if driver || passenger || steering {
             VStack(alignment: .leading, spacing: 10) {
-                Text(steering ? "Comfort" : "Seats")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.muted)
-
-                if driver {
-                    row("Driver") {
-                        if state.supports(.seatHeatDriver) {
-                            LevelMenu(
-                                title: "Driver seat heat",
-                                symbol: "carseat.left.and.heat.waves.fill",
-                                onColor: Theme.heat,
-                                level: model.optimistic["seat.driver"] ?? state.comfort?.seatHeat?.driver ?? 0,
-                                busy: model.isBusy("seat.driver")
-                            ) { level in
-                                Task { await model.setSeat(driver: level) }
+                let columns = theme == .studio && dynamicTypeSize < .xxLarge && fitsTwoSeats
+                let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                                     : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                if theme != .studio {
+                    Text(steering ? "Comfort" : "Seats")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+                layout {
+                    if driver {
+                        row("Driver") {
+                            if state.supports(.seatHeatDriver) {
+                                LevelMenu(
+                                    title: "Driver seat heat",
+                                    studioLabel: "Heating", menuLabel: "Heat",
+                                    symbol: "carseat.left.and.heat.waves.fill",
+                                    onColor: Theme.heat,
+                                    level: model.optimistic["seat.driver"] ?? state.comfort?.seatHeat?.driver,
+                                    busy: model.isBusy("seat.driver")
+                                ) { level in
+                                    Task { await model.setSeat(driver: level) }
+                                }
                             }
-                        }
-                        if state.supports(.seatVentDriver) {
-                            LevelMenu(
-                                title: "Driver seat ventilation",
-                                symbol: "carseat.left.fan.fill",
-                                onColor: Theme.cool,
-                                level: model.optimistic["vent.driver"] ?? state.comfort?.seatVent?.driver ?? 0,
-                                busy: model.isBusy("vent.driver")
-                            ) { level in
-                                Task { await model.setSeatVent(driver: level) }
+                            if state.supports(.seatVentDriver) {
+                                LevelMenu(
+                                    title: "Driver seat ventilation",
+                                    studioLabel: "Ventilation", menuLabel: "Fan",
+                                    symbol: "carseat.left.fan.fill",
+                                    onColor: Theme.cool,
+                                    level: model.optimistic["vent.driver"] ?? state.comfort?.seatVent?.driver,
+                                    busy: model.isBusy("vent.driver")
+                                ) { level in
+                                    Task { await model.setSeatVent(driver: level) }
+                                }
                             }
                         }
                     }
-                }
 
-                if driver && passenger {
-                    HairlineDivider()
-                }
+                    if driver && passenger && !columns {
+                        HairlineDivider()
+                    }
 
-                if passenger {
-                    row("Passenger") {
-                        if state.supports(.seatHeatPassenger) {
-                            LevelMenu(
-                                title: "Passenger seat heat",
-                                symbol: "carseat.right.and.heat.waves.fill",
-                                onColor: Theme.heat,
-                                level: model.optimistic["seat.passenger"] ?? state.comfort?.seatHeat?.passenger ?? 0,
-                                busy: model.isBusy("seat.passenger")
-                            ) { level in
-                                Task { await model.setSeat(passenger: level) }
+                    if passenger {
+                        row("Passenger") {
+                            if state.supports(.seatHeatPassenger) {
+                                LevelMenu(
+                                    title: "Passenger seat heat",
+                                    studioLabel: "Heating", menuLabel: "Heat",
+                                    symbol: "carseat.right.and.heat.waves.fill",
+                                    onColor: Theme.heat,
+                                    level: model.optimistic["seat.passenger"] ?? state.comfort?.seatHeat?.passenger,
+                                    busy: model.isBusy("seat.passenger")
+                                ) { level in
+                                    Task { await model.setSeat(passenger: level) }
+                                }
                             }
-                        }
-                        if state.supports(.seatVentPassenger) {
-                            LevelMenu(
-                                title: "Passenger seat ventilation",
-                                symbol: "carseat.right.fan.fill",
-                                onColor: Theme.cool,
-                                level: model.optimistic["vent.passenger"] ?? state.comfort?.seatVent?.passenger ?? 0,
-                                busy: model.isBusy("vent.passenger")
-                            ) { level in
-                                Task { await model.setSeatVent(passenger: level) }
+                            if state.supports(.seatVentPassenger) {
+                                LevelMenu(
+                                    title: "Passenger seat ventilation",
+                                    studioLabel: "Ventilation", menuLabel: "Fan",
+                                    symbol: "carseat.right.fan.fill",
+                                    onColor: Theme.cool,
+                                    level: model.optimistic["vent.passenger"] ?? state.comfort?.seatVent?.passenger,
+                                    busy: model.isBusy("vent.passenger")
+                                ) { level in
+                                    Task { await model.setSeatVent(passenger: level) }
+                                }
                             }
                         }
                     }
@@ -80,30 +93,54 @@ struct SeatsCard: View {
                     if driver || passenger {
                         HairlineDivider()
                     }
-                    Toggle(isOn: Binding(
-                        get: { model.optimistic["steering"].map { $0 == 1 } ?? (state.comfort?.steeringWheelHeat ?? false) },
-                        set: { on in Task { await model.setSteeringHeat(on: on) } }
-                    )) {
-                        Label("Steering wheel heat", systemImage: "steeringwheel.and.heat.waves")
-                            .font(.subheadline.weight(.semibold))
+                    let requested = model.optimistic["steering"].map { $0 == 1 ? "On requested" : "Off requested" }
+                    let reported = state.comfort?.steeringWheelHeat.map { $0 ? "Last on" : "Last off" }
+                    Menu {
+                        Button("Turn on") { Task { await model.setSteeringHeat(on: true) } }
+                        Button("Turn off") { Task { await model.setSteeringHeat(on: false) } }
+                    } label: {
+                        HStack {
+                            Label("Steering wheel heat", systemImage: "steeringwheel.and.heat.waves")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(requested ?? reported ?? "Unknown")
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
                     }
                     .frame(minHeight: 44)
                     .disabled(model.isBusy("steering"))
                 }
             }
+            .onGeometryChange(for: Bool.self) { geometry in
+                // Four 44-point levels per seat, plus the gap between seats.
+                geometry.size.width >= 2 * 4 * 44 + 16
+            } action: { fitsTwoSeats = $0 }
             .card(padding: 15)
         }
     }
 
     @ViewBuilder
     private func row(_ title: String, @ViewBuilder controls: () -> some View) -> some View {
-        if dynamicTypeSize >= .xxLarge {
+        if theme == .studio && !dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 16) {
+                Image("StudioSeat")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+                    .accessibilityHidden(true)
+                Text(title).font(.title3.bold())
+                controls()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if dynamicTypeSize >= .xxLarge {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                HStack(spacing: 8) {
-                    controls()
-                }
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout { controls() }
             }
         } else {
             HStack(spacing: 8) {
@@ -116,34 +153,77 @@ struct SeatsCard: View {
     }
 }
 
-/// Column-aligned capsule level picker (Off / 1 / 2 / 3) opening a native iOS menu.
+/// Studio exposes each level inline. The menu gives large text room to grow.
 struct LevelMenu: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     let title: String
+    let studioLabel: String
+    let menuLabel: String
     let symbol: String
     let onColor: Color
-    let level: Int
+    let level: Int?
     let busy: Bool
     let set: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let active = level > 0
-        Menu {
-            Picker(title, selection: Binding(get: { level }, set: { set($0) })) {
-                Text("Off").tag(0)
-                Text("Level 1").tag(1)
-                Text("Level 2").tag(2)
-                Text("Level 3").tag(3)
+        if theme == .studio && !dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: symbol).foregroundStyle(onColor).accessibilityHidden(true)
+                    Text(studioLabel).font(.subheadline.weight(.semibold))
+                    if busy { ProgressView().controlSize(.small) }
+                }
+                HStack(spacing: 0) {
+                    ForEach(0...3, id: \.self) { number in
+                        let selected = level == number
+                        Button { set(number) } label: {
+                            Text(number == 0 ? "Off" : "\(number)")
+                                .font(.footnote.weight(.semibold))
+                                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                                .background(selected ? Theme.surface : Color.clear, in: .capsule)
+                                .overlay {
+                                    if selected {
+                                        Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(title + (number == 0 ? ", Off" : ", Level \(number)"))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .buttonStyle(.plain)
+                .background(Theme.well, in: .capsule)
+                .disabled(busy)
+            }
+        } else {
+            compactMenu
+        }
+    }
+
+    private var compactMenu: some View {
+        let value = level ?? -1
+        let active = value > 0
+        return Menu {
+            // A stale selected level may need to be sent again.
+            ForEach(0...3, id: \.self) { number in
+                Button(number == 0 ? "Off" : "Level \(number)") { set(number) }
             }
         } label: {
             HStack(spacing: 6) {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(menuLabel)
+                    Spacer(minLength: 4)
+                }
                 if busy {
                     ProgressView().controlSize(.small)
-                } else {
+                } else if !dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: symbol)
                         .foregroundStyle(active ? onColor : Theme.muted)
                 }
-                Text(active ? "\(level)" : "Off")
+                Text(level == nil ? "—" : active ? "\(value)" : "Off")
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .monospacedDigit()
@@ -153,8 +233,10 @@ struct LevelMenu: View {
                     .foregroundStyle(active ? onColor.opacity(0.8) : Theme.muted)
             }
             .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12)
-            .frame(minWidth: 82, minHeight: 42)
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 18 : 12)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+            .frame(minWidth: 82, minHeight: 44)
+            .contentShape(Rectangle())
             .background(
                 active ? onColor.opacity(colorScheme == .dark ? 0.22 : 0.13) : Theme.well,
                 in: .capsule
@@ -168,6 +250,6 @@ struct LevelMenu: View {
         .tint(.primary)
         .disabled(busy)
         .accessibilityLabel(title)
-        .accessibilityValue(active ? "Level \(level)" : "Off")
+        .accessibilityValue(level == nil ? "Unknown" : active ? "Level \(value)" : "Off")
     }
 }

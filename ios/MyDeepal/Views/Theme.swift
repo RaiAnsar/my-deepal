@@ -41,40 +41,183 @@ enum Appearance: String, CaseIterable, Identifiable {
     }
 }
 
+enum DashboardTheme: String, CaseIterable, Identifiable {
+    case compact, milky, studio
+
+    static let key = "dashboardTheme"
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var icon: String {
+        switch self {
+        case .compact: "rectangle.grid.2x2"
+        case .milky: "cloud.fill"
+        case .studio: "rectangle.split.3x1"
+        }
+    }
+
+    var spacing: CGFloat { self == .compact ? 10 : 18 }
+    var accent: Color {
+        switch self {
+        case .compact: .accentColor
+        case .milky: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0.77, green: 0.72, blue: 1, alpha: 1)
+            : UIColor(red: 0.31, green: 0.24, blue: 0.72, alpha: 1) })
+        case .studio: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0.26, green: 0.88, blue: 0.8, alpha: 1)
+            : UIColor(red: 0, green: 0.46, blue: 0.5, alpha: 1) })
+        }
+    }
+}
+
+struct DashboardBackground: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        switch theme {
+        case .compact: Theme.ground
+        case .studio: scheme == .dark ? Color.black : Color.white
+        case .milky:
+            LinearGradient(colors: scheme == .dark
+                ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.07, green: 0.09, blue: 0.14)]
+                : [Color(red: 0.91, green: 0.90, blue: 1), Color(red: 1, green: 0.97, blue: 0.94), Color(red: 0.86, green: 0.95, blue: 1)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+}
+
+struct ThemePicker: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+
+    var body: some View {
+        Picker("Theme", selection: $theme) {
+            ForEach(DashboardTheme.allCases) { option in
+                Label(option.title, systemImage: option.icon).tag(option)
+            }
+        }
+    }
+}
+
+/// Segments have a fixed text size. At larger sizes, show the selection in a full-width menu.
+struct DashboardPicker<Value: Hashable>: View {
+    let label: String
+    var showsLabel = true
+    let options: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+    @Environment(\.dynamicTypeSize) private var size
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+
+    var body: some View {
+        if size >= .xxLarge {
+            Menu {
+                picker.pickerStyle(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    if showsLabel {
+                        Text(label).font(.caption).foregroundStyle(Theme.muted)
+                    }
+                    HStack {
+                        Text(title(selection)).font(.body.weight(.semibold))
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(label)
+            .accessibilityValue(title(selection))
+        } else if theme == .studio && options.count > 2 {
+            StudioTabs(options: options, selection: $selection, title: title)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+    }
+
+    private var picker: some View {
+        Picker(label, selection: $selection) {
+            ForEach(options, id: \.self) { option in
+                Text(title(option)).tag(option)
+            }
+        }
+    }
+}
+
+private struct StudioTabs<Value: Hashable>: View {
+    let options: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let selected = selection == option
+                Button { selection = option } label: {
+                    Text(title(option))
+                        .font(.subheadline.weight(selected ? .bold : .medium))
+                        .foregroundStyle(selected ? DashboardTheme.studio.accent : Theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.vertical, 2)
+                        .overlay(alignment: .bottom) {
+                            if selected { Capsule().fill(DashboardTheme.studio.accent).frame(height: 3) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .background(alignment: .bottom) { Divider() }
+    }
+}
+
 private struct AppAppearance: ViewModifier {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @AppStorage(Appearance.key) private var raw = Appearance.system.rawValue
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme((Appearance(rawValue: raw) ?? .system).scheme)
+        content.tint(theme.accent)
+            .fontDesign(theme == .milky ? .rounded : .default)
+            .preferredColorScheme((Appearance(rawValue: raw) ?? .system).scheme)
     }
 }
 
 private struct CardModifier: ViewModifier {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let padding: CGFloat
     let borderTint: Color?
     let radius: CGFloat
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let strokeColor: Color = if let borderTint {
+        let milky = theme == .milky
+        let flat = theme == .studio && borderTint == nil
+        let shape = RoundedRectangle(cornerRadius: flat ? 0 : milky ? radius + 9 : min(radius, 16), style: .continuous)
+        let strokeColor: Color = if contrast == .increased {
+            borderTint ?? Color.primary.opacity(0.45)
+        } else if let borderTint {
             borderTint.opacity(colorScheme == .dark ? 0.42 : 0.32)
+        } else if milky {
+            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.85)
         } else {
             colorScheme == .dark ? Color.white.opacity(0.085) : Color.primary.opacity(0.065)
         }
 
         content
-            .padding(padding)
+            .padding(padding == 0 ? 0 : flat ? 0 : milky ? padding + 3 : max(10, padding - 2))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: shape)
+            .background(flat ? Color.clear : Theme.surface.opacity(milky && !reduceTransparency ? 0.86 : 1), in: shape)
+            .overlay(alignment: .bottom) { if flat { Divider().offset(y: 9) } }
             .overlay {
-                shape.strokeBorder(strokeColor, lineWidth: colorScheme == .dark ? 0.8 : 0.6)
+                if !flat {
+                    shape.strokeBorder(strokeColor, lineWidth: colorScheme == .dark ? 0.8 : 0.6)
+                }
             }
-            .shadow(
-                color: .black.opacity(colorScheme == .dark ? 0.32 : 0.045),
-                radius: colorScheme == .dark ? 8 : 10,
-                y: colorScheme == .dark ? 2 : 3
-            )
+            .shadow(color: milky ? theme.accent.opacity(0.10) : .clear, radius: milky ? 18 : 0, y: 8)
     }
 }
 
@@ -100,12 +243,8 @@ struct PressableStyle: ButtonStyle {
 }
 
 struct HairlineDivider: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        Rectangle()
-            .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.08))
-            .frame(height: 0.5)
+        Divider()
     }
 }
 
@@ -114,6 +253,7 @@ struct LevelBar: View {
     let fraction: Double?
     let color: Color
     var height: CGFloat = 7
+    var flowing = false
 
     var body: some View {
         let value = min(max(fraction ?? 0, 0), 1)
@@ -123,11 +263,32 @@ struct LevelBar: View {
                 if value > 0 {
                     Capsule()
                         .fill(color)
-                        .frame(width: max(height, geo.size.width * value))
+                        .overlay {
+                            if flowing { ChargeFlow() }
+                        }
+                        .clipShape(Capsule())
+                        .frame(width: geo.size.width * value)
                 }
             }
         }
         .frame(height: height)
         .accessibilityHidden(true)
+    }
+}
+
+/// Sweep within the measured charge only. The outer track stays still.
+private struct ChargeFlow: View {
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
+                let width = geo.size.width
+                let beam = min(width, max(42, width * 0.55))
+                let cycle = clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+                LinearGradient(colors: [.clear, .mint.opacity(0.45), .white.opacity(0.84), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: beam)
+                    .offset(x: (width + beam) * CGFloat(cycle) - beam)
+            }
+        }
     }
 }

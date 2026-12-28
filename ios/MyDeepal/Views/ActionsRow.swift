@@ -6,114 +6,70 @@ struct ActionsRow: View {
     @Bindable var model: CarModel
     let state: ServiceState
     let confirm: (Confirmation) -> Void
+    var jump: ((String) -> Void)?
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @ScaledMetric(relativeTo: .caption) private var tileWidth: CGFloat = 88
 
     private var hasControls: Bool {
         state.supports(.lock) || state.supports(.windows) || state.supports(.trunk) || state.supports(.flashHorn)
     }
 
+    private var more: Bool { jump != nil && state.supports(.flashHorn) && (state.hasSeatPanel || state.hasClimatePanel) }
+
     var body: some View {
-        if hasControls {
-            if dynamicTypeSize >= .xxLarge {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
-                    tiles
+        if hasControls || jump != nil && (state.hasSeatPanel || state.hasClimatePanel) {
+            VStack(spacing: 0) {
+                row { tiles }
+                if more {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+                    } label: {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold()).foregroundStyle(.secondary)
+                            .frame(width: 54, height: 22)
+                            .background(.primary.opacity(0.08), in: Capsule())
+                            .frame(width: 96, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Hide lights and horn" : "Show lights and horn")
+                    if expanded { row { signals }.frame(maxWidth: dynamicTypeSize >= .xxLarge ? .infinity : 176) }
                 }
-            } else {
-                HStack(spacing: 8) {
-                    tiles
-                }
+            }
+            .padding(.bottom, more && !expanded ? -10 : 0)
+        }
+    }
+
+    @ViewBuilder private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 8) { content() }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                if dynamicTypeSize < .xxLarge { HStack(spacing: 6) { content() } }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) { content() }
             }
         }
     }
 
     @ViewBuilder private var tiles: some View {
-        if state.supports(.lock), state.locked != nil {
-            if state.locked == false {
-                ActionTile(
-                    title: "Lock",
-                    symbol: "lock.fill",
-                    spoken: "Lock the car",
-                    busy: model.isBusy("lock"),
-                    flagged: true
-                ) {
-                    Task { await model.run(.lock(locked: true), key: "lock") }
-                }
-            } else {
-                ActionTile(
-                    title: "Unlock",
-                    symbol: "lock.open.fill",
-                    spoken: "Unlock the car",
-                    busy: model.isBusy("lock")
-                ) {
-                    confirm(Confirmation(
-                        title: "Unlock the car?",
-                        message: "The doors will unlock.",
-                        actionTitle: "Unlock",
-                        command: .lock(locked: false),
-                        key: "lock"
-                    ))
-                }
+        accessTile(.lock, key: "lock", title: "Doors", symbol: "lock.fill", flagged: state.locked == false)
+        accessTile(.windows, key: "windows", title: "Windows", symbol: "car.window.left", flagged: state.anyWindowOpen)
+        accessTile(.trunk, key: "trunk", title: "Trunk", symbol: "suv.side.rear.open.fill", flagged: state.openings?.trunk == true)
+
+        if let jump {
+            if state.hasClimatePanel {
+                ActionTile(title: "Climate", symbol: "fan", action: { jump("climate") })
+            }
+            if state.hasSeatPanel {
+                ActionTile(title: "Seats", symbol: "carseat.right", action: { jump("comfort") })
             }
         }
+        if !more { signals }
+    }
 
-        if state.supports(.windows) {
-            if state.anyWindowOpen {
-                ActionTile(
-                    title: "Windows",
-                    symbol: "car.window.left",
-                    spoken: "Close windows",
-                    busy: model.isBusy("windows"),
-                    flagged: true
-                ) {
-                    Task { await model.run(.windows(open: false), key: "windows") }
-                }
-            } else {
-                ActionTile(
-                    title: "Windows",
-                    symbol: "car.window.left",
-                    spoken: "Open windows",
-                    busy: model.isBusy("windows")
-                ) {
-                    confirm(Confirmation(
-                        title: "Open the windows?",
-                        message: "All four windows will open.",
-                        actionTitle: "Open windows",
-                        command: .windows(open: true),
-                        key: "windows"
-                    ))
-                }
-            }
-        }
-
-        if state.supports(.trunk) {
-            if state.openings?.trunk == true {
-                ActionTile(
-                    title: "Trunk",
-                    symbol: "suv.side.rear.open.fill",
-                    spoken: "Close trunk",
-                    busy: model.isBusy("trunk"),
-                    flagged: true
-                ) {
-                    Task { await model.run(.trunk(open: false), key: "trunk") }
-                }
-            } else {
-                ActionTile(
-                    title: "Trunk",
-                    symbol: "suv.side.rear.open.fill",
-                    spoken: "Open trunk",
-                    busy: model.isBusy("trunk")
-                ) {
-                    confirm(Confirmation(
-                        title: "Open the trunk?",
-                        message: "The trunk will open.",
-                        actionTitle: "Open trunk",
-                        command: .trunk(open: true),
-                        key: "trunk"
-                    ))
-                }
-            }
-        }
-
+    @ViewBuilder private var signals: some View {
         if state.supports(.flashHorn) {
             ActionTile(
                 title: "Flash",
@@ -133,6 +89,44 @@ struct ActionsRow: View {
             }
         }
     }
+
+    @ViewBuilder private func accessTile(_ feature: Feature, key: String, title: String, symbol: String, flagged: Bool) -> some View {
+        let choices = state.accessChoices(for: feature)
+        if !choices.isEmpty {
+            let busy = model.isBusy(key)
+            AccessMenu(choices: choices, key: key, confirm: confirm) {
+                ActionTileFace(title: title, symbol: feature == .lock && flagged ? "lock.open" : symbol,
+                               busy: busy, flagged: flagged, secured: jump != nil && feature == .lock && state.locked == true)
+            }
+            .disabled(busy)
+            .accessibilityLabel(title)
+            .accessibilityValue(busy ? "Sending" : flagged ? (feature == .lock ? "Unlocked" : "Open") : "")
+            .accessibilityHint("Choose an action, then confirm it.")
+        }
+    }
+}
+
+struct AccessMenu<Label: View>: View {
+    let choices: [ProtectedAction]
+    let key: String
+    let confirm: (Confirmation) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Menu {
+            ForEach(choices) { action in
+                if let command = action.command {
+                    Button(action.title) {
+                        confirm(Confirmation(title: action.title + "?", message: action.controlWarning,
+                                             actionTitle: action.title, command: command, key: key))
+                    }
+                }
+            }
+        } label: { label() }
+        .menuIndicator(.hidden)
+        .buttonStyle(PressableStyle())
+        .disabled(choices.isEmpty)
+    }
 }
 
 struct ActionTile: View {
@@ -144,36 +138,67 @@ struct ActionTile: View {
     let action: () -> Void
 
     var body: some View {
-        let tint = flagged ? Theme.warn : Color.primary
         Button(action: action) {
-            VStack(spacing: 5) {
-                Group {
-                    if busy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: symbol)
-                            .font(.title3.weight(.medium))
-                    }
-                }
-                .foregroundStyle(tint)
-                .frame(width: 52, height: 52)
-                .background(Theme.surface, in: Circle())
-                .overlay {
-                    Circle().strokeBorder(flagged ? Theme.warn.opacity(0.5) : Color.primary.opacity(0.08))
-                    if flagged { Circle().fill(Theme.warn.opacity(0.09)) }
-                }
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(flagged ? Theme.warn : Theme.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity, minHeight: 66)
-            .contentShape(Rectangle())
+            ActionTileFace(title: title, symbol: symbol, busy: busy, flagged: flagged)
         }
         .buttonStyle(PressableStyle())
         .disabled(busy)
         .accessibilityLabel(spoken ?? title)
         .accessibilityValue(busy ? "Sending" : (flagged ? "Active" : ""))
+    }
+}
+
+private struct ActionTileFace: View {
+    let title: String
+    let symbol: String
+    let busy: Bool
+    let flagged: Bool
+    var secured = false
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let tint = flagged ? Theme.warn : secured ? Color.black.opacity(0.84) : Color.primary
+        let mint = Color(red: 0.24, green: 0.88, blue: 0.67)
+        let diameter: CGFloat = theme == .compact ? 58 : 52
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(spacing: 5))
+        layout {
+            Group {
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.title3.weight(.medium))
+                }
+            }
+            .foregroundStyle(tint)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: diameter, height: diameter)
+            .background(secured ? mint : theme == .compact ? Color.primary.opacity(0.085) : Theme.surface, in: Circle())
+            .shadow(color: secured ? mint.opacity(0.24) : .clear, radius: 10, y: 2)
+            .overlay {
+                Circle().strokeBorder(flagged ? Theme.warn.opacity(0.5) : Color.primary.opacity(0.08))
+                if flagged { Circle().fill(Theme.warn.opacity(0.09)) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if flagged {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.body.bold())
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .background(Theme.surface, in: Circle())
+                        .foregroundStyle(Theme.warn)
+                        .accessibilityHidden(true)
+                }
+            }
+            Text(title)
+                .font(size.isAccessibilitySize ? .body.weight(.medium) : .caption.weight(.medium))
+                .foregroundStyle(flagged ? Theme.warn : Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(size.isAccessibilitySize ? .leading : .center)
+        }
+        .frame(maxWidth: .infinity, minHeight: 66, alignment: size.isAccessibilitySize ? .leading : .center)
+        .contentShape(Rectangle())
     }
 }

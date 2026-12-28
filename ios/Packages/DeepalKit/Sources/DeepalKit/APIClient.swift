@@ -90,8 +90,38 @@ public struct APIClient: Sendable {
         try await send("GET", "v1/state")
     }
 
+    /// Ask for a passive status check only when the dashboard is visible.
+    public func foregroundState() async throws -> ServiceState {
+        guard config.baseURL == ServiceConfig.communityURL else { return try await state() }
+        return try await send("GET", "v1/state", query: [URLQueryItem(name: "foreground", value: "1")])
+    }
+
+    /// Reads the Worker's saved report only. Verify the account/car scope before display.
+    func widgetState() async throws -> ServiceState {
+        let report: WidgetResponse = try await send("GET", "v1/state", timeout: 8)
+        if config.baseURL == ServiceConfig.communityURL {
+            guard let scope = config.localScope, report.localScope == scope else { throw APIError.unauthorized }
+        }
+        return report.state
+    }
+
+    private struct WidgetResponse: Decodable {
+        let state: ServiceState
+        let localScope: String?
+
+        init(from decoder: Decoder) throws {
+            state = try ServiceState(from: decoder)
+            localScope = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .localScope)
+        }
+
+        enum CodingKeys: CodingKey { case localScope }
+    }
+
     /// Returns the service's answer. A refusal that still carries {ok:false,...} comes back as a response, not a throw.
     public func command(_ command: Command, waitSeconds: Int? = nil) async throws -> CommandResponse {
+        if config.baseURL == ServiceConfig.communityURL && command.protectedAction != nil {
+            throw APIError.service(message: "Open My Deepal to confirm this action with biometrics.")
+        }
         let wait = waitSeconds ?? 45
         let request = CommandRequest(command, waitSeconds: waitSeconds)
         // The service holds the request while it waits for the car; give the connection longer than that.
@@ -103,9 +133,10 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/devices", body: Body(token: token, environment: environment, liveActivityStartToken: liveActivityStartToken), rejectsErrorBody: true)
     }
 
-    public func registerLiveActivity(token: String, environment: String? = nil) async throws {
-        struct Body: Encodable { var token: String; var environment: String? }
-        let _: Ack = try await send("POST", "v1/live-activity", body: Body(token: token, environment: environment), rejectsErrorBody: true)
+    public func registerLiveActivity(token: String, environment: String? = nil, deviceToken: String? = nil) async throws {
+        struct Body: Encodable { var token: String; var environment: String?; var deviceToken: String? }
+        let body = Body(token: token, environment: environment, deviceToken: config.baseURL == ServiceConfig.communityURL ? nil : deviceToken)
+        let _: Ack = try await send("POST", "v1/live-activity", body: body, rejectsErrorBody: true)
     }
 
     public func history() async throws -> [EnergyReading] {
@@ -128,7 +159,62 @@ public struct APIClient: Sendable {
         try await send("PUT", "v1/settings", body: patch)
     }
 
+    public struct ControlChallenge: Decodable, Sendable {
+        public let challenge: String
+        public let needsPin: Bool
+        public let requestId: String?
+
+        fileprivate var valid: Bool {
+            challenge.utf8.count == 64 && challenge.allSatisfy { $0.isASCII && $0.isHexDigit }
+        }
+    }
+
+    public func challenge(for action: ProtectedAction, publicKey: String) async throws -> ControlChallenge {
+        guard config.baseURL == ServiceConfig.communityURL, !config.token.isEmpty else { throw APIError.notConfigured }
+        let ticket: ControlChallenge = try await send("POST", "v1/control/challenge",
+            body: ["action": action.rawValue, "publicKey": publicKey], rejectsErrorBody: true)
+        guard ticket.valid, action != .setup || ticket.needsPin else { throw APIError.decoding }
+        return ticket
+    }
+
+    public struct ControlRenewal: Error {
+        public let ticket: ControlChallenge
+    }
+
+    private struct ControlReply: Decodable {
+        let response: CommandResponse?
+        let error: String?
+        let renewal: ControlChallenge?
+
+        private enum CodingKeys: CodingKey { case ok, error, result, renewal }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            error = try fields.decodeIfPresent(String.self, forKey: .error)
+            response = error == nil ? try CommandResponse(from: decoder) : nil
+            if error == "pin_required", try fields.decodeIfPresent(Bool.self, forKey: .ok) == false,
+               !fields.contains(.result) {
+                renewal = try fields.decodeIfPresent(ControlChallenge.self, forKey: .renewal)
+            } else { renewal = nil }
+        }
+    }
+
+    public func confirmControl(_ ticket: ControlChallenge, signature: String, safeCode: String) async throws -> CommandResponse {
+        guard config.baseURL == ServiceConfig.communityURL, !config.token.isEmpty,
+              (ticket.needsPin ? Data(base64Encoded: safeCode)?.count == 256 : safeCode.isEmpty)
+        else { throw APIError.decoding }
+        let reply: ControlReply = try await send("POST", "v1/control/confirm", body: ["challenge": ticket.challenge,
+            "signature": signature, "safeCode": safeCode], timeout: 85)
+        if let response = reply.response { return response }
+        if !ticket.needsPin, let next = reply.renewal, next.needsPin, next.valid,
+           next.challenge != ticket.challenge, let id = next.requestId, !id.isEmpty, id != ticket.requestId {
+            throw ControlRenewal(ticket: next)
+        }
+        throw APIError.rejected(code: reply.error ?? "failed", message: nil)
+    }
+
     public func setPIN(_ pin: String) async throws {
+        guard config.baseURL != ServiceConfig.communityURL else { throw APIError.notConfigured }
         struct Body: Encodable { var pin: String }
         let _: Ack = try await send("PUT", "v1/pin", body: Body(pin: pin), rejectsErrorBody: true)
     }
@@ -138,9 +224,27 @@ public struct APIClient: Sendable {
         let _: Ack = try await send("POST", "v1/login/request", body: Body(email: email), rejectsErrorBody: true)
     }
 
+    public enum LoginContact: Sendable {
+        case email(String)
+        case phone(String)
+    }
+
     public func requestLoginCode(email: String, region: AccountRegion) async throws -> String {
-        struct Body: Encodable { var email: String; var region: AccountRegion }
-        let ack: Ack = try await send("POST", "v1/login/request", body: Body(email: email, region: region), rejectsErrorBody: true)
+        try await requestLoginCode(contact: .email(email), region: region)
+    }
+
+    public func requestLoginCode(contact: LoginContact, region: AccountRegion) async throws -> String {
+        struct Body: Encodable {
+            var email: String?
+            var phone: String?
+            let region: AccountRegion
+        }
+        var body = Body(region: region)
+        switch contact {
+        case .email(let email): body.email = email
+        case .phone(let phone): body.phone = phone
+        }
+        let ack: Ack = try await send("POST", "v1/login/request", body: body, rejectsErrorBody: true)
         guard let id = ack.challenge, !id.isEmpty else { throw APIError.service(message: "Update your service to use regional sign-in.") }
         return id
     }
@@ -219,6 +323,10 @@ public struct APIClient: Sendable {
         case 401:
             throw APIError.unauthorized
         default:
+            if path.hasPrefix("v1/control/"), http.statusCode == 409,
+               (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error == "busy" {
+                throw APIError.rejected(code: "busy", message: nil)
+            }
             // A command refusal still has the {ok:false,...} shape; hand that back to the caller to word.
             if passThroughOK, (try? JSONDecoder().decode(OKProbe.self, from: data)) != nil, let value: T = try? decode(data) {
                 return value

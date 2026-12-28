@@ -104,7 +104,7 @@ At the chosen time the Worker checks the latest cloud report. A sleeping car’s
 
 ## Building the Android client
 
-The Android project in this checkout builds the earlier beta 3 client. It bundles the web dashboard in Android System WebView and uses a fixed hosted service address. To try the native UI shown in this guide, install the [signed release](https://acefina.com/apps/my-deepal/android/apk).
+The Android app uses native Java screens and an HTTPS client for the hosted Worker. Android System WebView only runs during the one-time transfer from older installations. If you already use the [signed release](https://acefina.com/apps/my-deepal/android/apk), keep updating with that release to preserve your local history. Test builds signed with your own key on a separate device or emulator.
 
 Install JDK 21, Android platform 37.0 and build tools 36.1.0. Set `ANDROID_HOME` if the SDK is outside the standard macOS location. Set `DEEPAL_KEYS` to a private directory outside the checkout containing a signing keystore named `release.jks` with alias `deepal` and the matching password in a permissions-restricted file called `password`. Use the same key for updates. Run `./android/build.sh`. The APK and SHA256SUMS are written to `android/build/`.
 

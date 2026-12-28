@@ -38,25 +38,37 @@ struct WarningsCard: View {
 }
 
 struct AlertsCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var size
     @Bindable var model: CarModel
     @State private var showAll = false
 
     var body: some View {
+        let events = ServiceEvent.recentUnique(model.events)
+        let layout = size >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            layout {
                 Text("Recent alerts")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.muted)
-                Spacer(minLength: 8)
-                if model.events.count > 3 {
-                    Button(showAll ? "Show fewer" : "All \(model.events.count)") {
-                        withAnimation(.snappy(duration: 0.25)) { showAll.toggle() }
+                if size < .xxLarge { Spacer(minLength: 0) }
+                if events.count > 3 {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { showAll.toggle() }
+                    } label: {
+                        Text(showAll ? "Show fewer" : "All \(events.count)")
+                            .font(.footnote.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .font(.footnote.weight(.semibold))
+                    .accessibilityLabel(showAll ? "Show fewer alerts" : "Show all \(events.count) alerts")
+                    .accessibilityValue(showAll ? "Expanded" : "Collapsed")
                 }
             }
 
-            if model.events.isEmpty {
+            if events.isEmpty {
                 Label(
                     model.eventsFailed ? "Could not load alerts" : "No alerts yet",
                     systemImage: model.eventsFailed ? "wifi.exclamationmark" : "bell"
@@ -64,9 +76,9 @@ struct AlertsCard: View {
                 .font(.subheadline)
                 .foregroundStyle(Theme.muted)
             } else {
-                let visible = showAll ? model.events : Array(model.events.prefix(3))
+                let visible = showAll ? events : Array(events.prefix(3))
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, event in
+                    ForEach(Array(visible.enumerated()), id: \.element) { index, event in
                         if index > 0 { HairlineDivider() }
                         HStack(alignment: .top, spacing: 10) {
                             Group {
@@ -83,13 +95,13 @@ struct AlertsCard: View {
                                         .accessibilityHidden(true)
                                 }
                             }
-                            .frame(width: 16, alignment: .center)
+                            .frame(minWidth: 16, alignment: .center)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                layout {
                                     Text(event.title)
                                         .font(.subheadline.weight(.semibold))
-                                    Spacer(minLength: 8)
+                                    if size < .xxLarge { Spacer(minLength: 0) }
                                     Text(Format.ago(from: event.date).capitalizedFirst)
                                         .font(.caption)
                                         .foregroundStyle(Theme.muted)
