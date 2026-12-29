@@ -31,15 +31,15 @@ struct ClimateCard: View {
     }
 
     var body: some View {
-        let studio = theme == .studio
+        let signature = theme == .signature
         let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         let foreground: Color = colorScheme == .dark ? Theme.ground : .white
         VStack(alignment: .leading, spacing: 10) {
-            let header = studio || theme == .compact ? AnyLayout(VStackLayout(spacing: 10)) : layout
+            let header = signature || theme == .compact ? AnyLayout(VStackLayout(spacing: 10)) : layout
             header {
-                VStack(alignment: studio ? .center : .leading, spacing: 4) {
+                VStack(alignment: signature ? .center : .leading, spacing: 4) {
                     let statusLayout = size.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: studio ? .center : .leading, spacing: 2))
+                        ? AnyLayout(VStackLayout(alignment: signature ? .center : .leading, spacing: 2))
                         : AnyLayout(HStackLayout(spacing: 6))
                     statusLayout {
                         if pending {
@@ -61,12 +61,12 @@ struct ClimateCard: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .frame(maxWidth: .infinity, alignment: studio ? .center : .leading)
-                if studio {
-                    Image("StudioCabin").resizable().scaledToFit().accessibilityHidden(true)
+                .frame(maxWidth: .infinity, alignment: signature ? .center : .leading)
+                if signature {
+                    CabinArtwork(airflow: reportedOn)
                 }
                 TargetStepper(value: Binding(get: { model.targetC }, set: model.chooseTemperature),
-                              range: Command.temperatureRange, active: !pending, large: studio, dial: theme == .compact && !size.isAccessibilitySize)
+                              range: Command.temperatureRange, active: !pending, large: signature, dial: theme == .compact && !size.isAccessibilitySize)
                     .disabled(pending)
             }
 
@@ -76,7 +76,7 @@ struct ClimateCard: View {
             ].compactMap { $0 }
             if !details.isEmpty {
                 Text(details.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, alignment: studio ? .center : .leading)
+                    .frame(maxWidth: .infinity, alignment: signature ? .center : .leading)
             }
 
             layout {

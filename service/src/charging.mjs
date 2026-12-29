@@ -1,5 +1,6 @@
 // Use only plans from the car. A repeated plan ID, including the common "1"
 // placeholder, is not enough to identify a schedule to remove.
+import { observation } from './control-evidence.mjs';
 import { createHash } from 'node:crypto';
 
 const clock = value => typeof value === 'string' && /^([01]\d|2[0-3])[0-5]\d$/.test(value);
@@ -59,10 +60,11 @@ export function climateSettings(body, state, settings) {
 }
 
 // A matching acknowledgement or an unrelated fresh telemetry field is insufficient.
-export function climateReceipt(climate, request) {
+export function climateReceipt(state, request, now) {
+  const climate = state?.climate;
   if (!climate || !request?.id) return {};
   if (request.failed) return { climate: { ...climate, failedRequestId:request.id } };
-  if (climate.reportedAt > request.after && climate.on === request.on) {
+  if (observation(state,{type:'climate',on:request.on,tempC:request.tempC},request.after,now) === 'matched') {
     return { climate: { ...climate, confirmedRequestId:request.id } };
   }
   return {};

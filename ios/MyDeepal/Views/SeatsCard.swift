@@ -17,10 +17,14 @@ struct SeatsCard: View {
     var body: some View {
         if driver || passenger || steering {
             VStack(alignment: .leading, spacing: 10) {
-                let columns = theme == .studio && dynamicTypeSize < .xxLarge && fitsTwoSeats
+                if theme == .signature {
+                    Image("CabinSeats").resizable().scaledToFit().frame(maxHeight: 326)
+                        .clipShape(.rect(cornerRadius: 20)).accessibilityHidden(true)
+                }
+                let columns = theme.separateControls && dynamicTypeSize < .xxLarge && fitsTwoSeats
                 let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                if theme != .studio {
+                if !theme.separateControls {
                     Text(steering ? "Comfort" : "Seats")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.muted)
@@ -31,7 +35,7 @@ struct SeatsCard: View {
                             if state.supports(.seatHeatDriver) {
                                 LevelMenu(
                                     title: "Driver seat heat",
-                                    studioLabel: "Heating", menuLabel: "Heat",
+                                    inlineLabel: "Heating", menuLabel: "Heat",
                                     symbol: "carseat.left.and.heat.waves.fill",
                                     onColor: Theme.heat,
                                     level: model.optimistic["seat.driver"] ?? state.comfort?.seatHeat?.driver,
@@ -43,7 +47,7 @@ struct SeatsCard: View {
                             if state.supports(.seatVentDriver) {
                                 LevelMenu(
                                     title: "Driver seat ventilation",
-                                    studioLabel: "Ventilation", menuLabel: "Fan",
+                                    inlineLabel: "Ventilation", menuLabel: "Fan",
                                     symbol: "carseat.left.fan.fill",
                                     onColor: Theme.cool,
                                     level: model.optimistic["vent.driver"] ?? state.comfort?.seatVent?.driver,
@@ -64,7 +68,7 @@ struct SeatsCard: View {
                             if state.supports(.seatHeatPassenger) {
                                 LevelMenu(
                                     title: "Passenger seat heat",
-                                    studioLabel: "Heating", menuLabel: "Heat",
+                                    inlineLabel: "Heating", menuLabel: "Heat",
                                     symbol: "carseat.right.and.heat.waves.fill",
                                     onColor: Theme.heat,
                                     level: model.optimistic["seat.passenger"] ?? state.comfort?.seatHeat?.passenger,
@@ -76,7 +80,7 @@ struct SeatsCard: View {
                             if state.supports(.seatVentPassenger) {
                                 LevelMenu(
                                     title: "Passenger seat ventilation",
-                                    studioLabel: "Ventilation", menuLabel: "Fan",
+                                    inlineLabel: "Ventilation", menuLabel: "Fan",
                                     symbol: "carseat.right.fan.fill",
                                     onColor: Theme.cool,
                                     level: model.optimistic["vent.passenger"] ?? state.comfort?.seatVent?.passenger,
@@ -121,14 +125,8 @@ struct SeatsCard: View {
 
     @ViewBuilder
     private func row(_ title: String, @ViewBuilder controls: () -> some View) -> some View {
-        if theme == .studio && !dynamicTypeSize.isAccessibilitySize {
+        if theme.separateControls && !dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 16) {
-                Image("StudioSeat")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
-                    .accessibilityHidden(true)
                 Text(title).font(.title3.bold())
                 controls()
             }
@@ -153,11 +151,11 @@ struct SeatsCard: View {
     }
 }
 
-/// Studio exposes each level inline. The menu gives large text room to grow.
+/// Signature exposes each level inline. The menu gives large text room to grow.
 struct LevelMenu: View {
     @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     let title: String
-    let studioLabel: String
+    let inlineLabel: String
     let menuLabel: String
     let symbol: String
     let onColor: Color
@@ -168,11 +166,11 @@ struct LevelMenu: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if theme == .studio && !dynamicTypeSize.isAccessibilitySize {
+        if theme.separateControls && !dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Image(systemName: symbol).foregroundStyle(onColor).accessibilityHidden(true)
-                    Text(studioLabel).font(.subheadline.weight(.semibold))
+                    Text(inlineLabel).font(.subheadline.weight(.semibold))
                     if busy { ProgressView().controlSize(.small) }
                 }
                 HStack(spacing: 0) {

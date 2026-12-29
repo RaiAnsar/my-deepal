@@ -2,6 +2,7 @@ import DeepalKit
 import SwiftUI
 
 struct ChargingView: View {
+    @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     let model: CarModel
     @State private var selectedLimit: Double?
     @State private var start = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: .now) ?? Date()
@@ -40,7 +41,7 @@ struct ChargingView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Charging")
         .navigationBarTitleDisplayMode(.inline)
-        .background(Theme.ground.ignoresSafeArea())
+        .background(DashboardBackground().ignoresSafeArea())
         .refreshable { await model.load(foreground: true) }
         .onChange(of: battery?.limitPercent) { _, reported in
             if let reported, selectedLimit == Double(reported) { selectedLimit = nil }
@@ -59,7 +60,7 @@ struct ChargingView: View {
         let active = model.loadError == nil && model.state?.showsChargeFlow(at: date) == true
         let old = model.loadError != nil || model.state?.session != .ok ||
             (model.state?.updatedDate ?? .distantFuture) > date || Format.isStale(model.state?.updatedAt, now: date)
-        return VStack(alignment: .leading, spacing: 10) {
+        let summary = VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(battery?.percent.map(Format.percent) ?? "—")
@@ -87,7 +88,13 @@ struct ChargingView: View {
             }
             Text(Format.updatedAgo(model.state?.updatedAt, now: date)).font(.caption)
                 .foregroundStyle(old ? Theme.warn : Theme.muted)
-        }.card()
+        }
+        return Group {
+            if theme == .signature {
+                summary.padding(18).foregroundStyle(.white).environment(\.colorScheme, .dark)
+                    .background(LinearGradient(colors: [Color(red: 0, green: 0.45, blue: 0.43), Color(red: 0, green: 0.17, blue: 0.2)], startPoint: .topTrailing, endPoint: .bottomLeading), in: .rect(cornerRadius: 20))
+            } else { summary.card() }
+        }
     }
 
     private var immediate: some View {

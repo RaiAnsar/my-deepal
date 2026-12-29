@@ -318,6 +318,52 @@ final class EnergyHistory {
         if (energy>0) v.put("chargeAverage",money(powerCost/energy)+" / kWh");
         if (volume>0) v.put("fuelAverage",money(fuelCost/volume)+" / L");
     }
+    void updatePlan(JSONObject input) throws IOException,JSONException {
+        String key=input.optBoolean("ev")?"serviceEV":"serviceOil";
+        JSONObject old=log.optJSONObject(key);
+        if (!scope.equals(input.optString("scope")) || !ServicePlan.valid(input,old))
+            throw new IllegalArgumentException("Check service distances");
+        JSONObject plan=json("due",input.getInt("due"),"interval",input.getInt("interval"),
+                "lead",input.getInt("lead"),"completed",input.optInt("completed",-1));
+        log.put(key,plan);
+        try { save(); }
+        catch (IOException failure) {
+            log.put(key,old);
+            throw failure;
+        }
+    }
+
+    // Use the same car, saved rates, fuel evidence and trip modes as the Energy tab.
+    void overview(JSONObject v,JSONObject state,boolean showDrive) throws JSONException {
+        boolean ev=electricOnly(state,log.getJSONArray("rows"));
+        v.put("electricOnly",ev);
+        if (loaded && (file!=null || "sample".equals(scope))) {
+            v.put("historyScope",scope);
+            JSONObject plan=log.optJSONObject(ev?"serviceEV":"serviceOil");
+            if (ServicePlan.valid(plan,null)) {
+                v.put("servicePlan",plan);
+                double km=state.optDouble("odometerKm");
+                if (Double.isFinite(km) && km>=Math.max(0,plan.optInt("completed",-1))) {
+                    double left=plan.getInt("due")-km;
+                    v.put("serviceSoon",left<=plan.getInt("lead"))
+                        .put("serviceLeft",left==0?"Due now":fmt(Math.abs(left))+(left<0?" km overdue":" km left"));
+                }
+            }
+        }
+        if (!showDrive) return;
+        for (EnergyLog.Visit trip:visits) {
+            if (!trip.drive || !(trip.distance>0)) continue;
+            String mode=obj(log,"modes").optString(trip.id,"auto");
+            double drop=trip.period(trip.from,trip.to+1,false,mode);
+            double fuel=trip.period(trip.from,trip.to+1,true,mode);
+            v.put("lastDrive",array(trip.gap?"Recovered distance":"Last drive",
+                    when(trip.from)+(trip.partial?" · Partial":""),fmt(trip.distance)+" km",
+                    hasCapacity(ev)?amount(drop*log.optDouble("capacity")/100," kWh"):amount(drop,"%"),
+                    ev?"":volume(fuel)));
+            break;
+        }
+    }
+
     void populate(JSONObject v,JSONObject state,String status) throws JSONException {
         v.put("historyScope",scope);
         JSONArray readings=log.getJSONArray("rows");
@@ -332,7 +378,10 @@ final class EnergyHistory {
         String currency=log.optString("currency");
         if (!log.has("currency")) {
             String country=obj(state,"region").optString("country");
-            currency="PK".equals(country)?"PKR":"CO".equals(country)?"COP":"";
+            try {
+                Currency local=Currency.getInstance(new Locale("",country));
+                if (local!=null) currency=local.getCurrencyCode();
+            } catch (IllegalArgumentException unknown) { currency=""; }
         }
         v.put("dates",date).put("next",offset<0).put("week",week).put("day",!week).put(filter,true)
                 .put("electricOnly",electric).put("fuelPanel",fuel).put("fuelRates",!electric)

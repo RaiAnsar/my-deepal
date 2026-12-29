@@ -8,18 +8,39 @@ struct DiagnosticsView: View {
     let rate: ElectricityRate?
     let batteryOnly: Bool
     var car: CarModel? = nil
+    @State private var page = "Overview"
     @State private var confirmReset = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: theme.spacing) { content }
+                VStack(spacing: theme.spacing) {
+                    if theme == .signature {
+                        DashboardPicker(label: "Health", showsLabel: false, options: ["Overview", "Alerts", "Diagnostics"], selection: $page) { $0 }
+                    }
+                    if theme != .signature || page == "Overview" {
+                        if let car, !car.isSample, let key = car.energy.maintenanceKey(electric: batteryOnly) {
+                            Maintenance(car: car, key: key).id(key)
+                        }
+                        if theme == .signature, let car, let state = car.state {
+                            WarningsCard(state: state)
+                            if state.tires != nil { tireCard(car, state) }
+                            if !car.events.isEmpty { AlertsCard(model: car) }
+                            if car.isSample { Text("Maintenance reminders are available for a connected car.") }
+                        }
+                    }
+                    if theme != .signature || page == "Diagnostics" { content }
+                    if theme == .signature && page == "Alerts", let car {
+                        if car.events.isEmpty { ContentUnavailableView("No recent alerts", systemImage: "bell") }
+                        else { AlertsCard(model: car) }
+                    }
+                }
                     .padding(.horizontal, 16)
                     .padding(.top, 2)
                     .padding(.bottom, 28)
             }
             .background(DashboardBackground().ignoresSafeArea())
-            .navigationTitle(theme == .studio ? "Health" : "Diagnostics")
+            .navigationTitle(theme.separateControls ? "Health" : "Diagnostics")
             .toolbarTitleDisplayMode(.inlineLarge)
         }
         .confirmationDialog("Reset the logged drives?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -29,32 +50,27 @@ struct DiagnosticsView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
-        let showTires = theme == .studio && car?.state?.tires != nil
-        if showTires, let car, let state = car.state {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Tire pressure").font(.title2.bold())
-                TimelineView(.periodic(from: .now, by: 60)) { clock in
-                    Text("Last report · " + Format.updatedAgo(state.updatedAt, now: clock.date))
-                        .font(.footnote).foregroundStyle(Theme.muted)
-                }
-                TireDiagram(state: state, minBar: car.settings?.tireMinBar)
+    private func tireCard(_ car: CarModel, _ state: ServiceState) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tire pressure").font(.title2.bold())
+            TimelineView(.periodic(from: .now, by: 60)) { clock in
+                Text("Last report · " + Format.updatedAgo(state.updatedAt, now: clock.date))
+                    .font(.footnote).foregroundStyle(Theme.muted)
             }
-            .card()
+            TireDiagram(state: state, minBar: car.settings?.tireMinBar)
         }
-        if theme == .studio, let car, !car.events.isEmpty {
-            AlertsCard(model: car)
-        }
+        .card()
+    }
+
+    @ViewBuilder private var content: some View {
         if model.phase == .setup {
             VStack(alignment: .leading, spacing: 16) {
-                if !showTires {
-                    VehicleArtwork(openings: nil)
-                        .frame(maxHeight: 166)
-                        .frame(maxWidth: .infinity)
-                        .background(LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
-                                                   startPoint: .top, endPoint: .bottom))
-                        .accessibilityHidden(true)
-                }
+                VehicleArtwork(openings: nil)
+                    .frame(maxHeight: 166)
+                    .frame(maxWidth: .infinity)
+                    .background(LinearGradient(colors: [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
+                                               startPoint: .top, endPoint: .bottom))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Connect to your car").font(.title2.bold())
                     Text("Plug a Bluetooth LE OBD dongle into the port under the dashboard. Stay near the car with Bluetooth on.")

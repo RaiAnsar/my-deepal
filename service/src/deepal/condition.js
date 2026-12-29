@@ -11,6 +11,7 @@ const MAX_CHARGE_CURRENT_A = 600;
 // Internal metadata for a multi-packet response. Never trust a wire key
 // for the timestamp of a different group of properties.
 const ACCESS_TIME = Symbol('accessTime');
+const FIELD_TIMES = Symbol('fieldTimes');
 
 // S05 ChrgSts: 0 not charging, 1 AC connected, 2 DC connected, 3 AC charging, 4 DC charging, 5 stopped, 8 scheduled.
 const CHARGE_STATES = [0, 1, 2, 3, 4, 5, 8];
@@ -50,7 +51,7 @@ function first(params, ...keys) {
 
 /** Seat levels are only trusted in 0-3; the sleep sentinel 6 means unknown. */
 function seatLevel(value) {
-  const level = asInt(value);
+  const level = wholeGauge(value) ? Number(value) : null;
   return level === null || level < 0 || level > 3 ? null : level;
 }
 
@@ -154,6 +155,7 @@ function normalizeS05Params(params) {
     // Preserve the existing display timestamp but do not rely on a local
     // fallback when comparing fuel levels between vehicle reports.
     timeEstimated: reported == null,
+    [FIELD_TIMES]: params[FIELD_TIMES],
     [ACCESS_TIME]: Object.hasOwn(params, ACCESS_TIME) ? toMillis(params[ACCESS_TIME], null) : reported,
     // A fractional flag must never be truncated to a parked / closed state.
     invalidTimerGauges: ![params.powerStatusFeedBack, params.airStatus, params.driverDoorLock,
@@ -178,7 +180,7 @@ function normalizeS05Params(params) {
       insideTemp: times10(params.vehicleTemperature),
       insideHumidity: asFloat(params.innerHumidity),
       remoteTemp: times10(params.airConditioningSetTemperature),
-      acStatus: asInt(params.airStatus),
+      acStatus: wholeGauge(params.airStatus) ? Number(params.airStatus) : null,
       defrostStatus: asInt(params.frontDefrostStatus),
       insideAirQualityLevel: asInt(params.airPurifierStatus),
       fanLevel: asInt(params.airConditioningHairRatings),
@@ -348,6 +350,8 @@ function parseCondition(raw) {
 
   return {
     lastUpdated: lastUpdatedSeconds(raw, status),
+    fieldTimes: raw[FIELD_TIMES] && Object.fromEntries(Object.entries(raw[FIELD_TIMES])
+      .map(([key,value]) => [key,lastUpdatedSeconds({lastUpdatedAt:value},{})])),
     accessTime: Object.hasOwn(raw, ACCESS_TIME)
       ? lastUpdatedSeconds({lastUpdatedAt:raw[ACCESS_TIME]}, {}) : lastUpdatedSeconds(raw, status),
     socPercent: asInt(status.soc),
@@ -359,8 +363,8 @@ function parseCondition(raw) {
     chargerConnected,
     chargeCurrentA: cleanChargeCurrent(charge.chargeCurrent),
     remainingChargeTimeMin: remainingChargeTime,
-    chargeLimitPercent: asInt(charge.maxSocPercent),
-    climateOn: asInt(hvac.acStatus) === null ? null : asInt(hvac.acStatus) !== 0,
+    chargeLimitPercent: wholeGauge(charge.maxSocPercent) ? Number(charge.maxSocPercent) : null,
+    climateOn: wholeGauge(hvac.acStatus) && [0,1].includes(Number(hvac.acStatus)) ? Number(hvac.acStatus) === 1 : null,
     targetTemperatureC: tenths(hvac.remoteTemp),
     insideTemperatureC: tenths(hvac.insideTemp),
     outsideTemperatureC: tenths(hvac.outsideTemp),
@@ -382,9 +386,8 @@ function parseCondition(raw) {
       passenger: seatLevel(first(seat.rightFront || {}, 'heatStatus', 'level')),
     },
     // Only the REST condition carries a trustworthy value; the S05 MQTT field does not follow the switch.
-    steeringWheelHeat: status.steeringWheelHeater === null || status.steeringWheelHeater === undefined
-      ? null
-      : asInt(status.steeringWheelHeater) !== 0,
+    steeringWheelHeat: wholeGauge(status.steeringWheelHeater) && [0,1].includes(Number(status.steeringWheelHeater))
+      ? Number(status.steeringWheelHeater) === 1 : null,
     tires: {
       frontLeft: tireStatus('leftFront'),
       frontRight: tireStatus('rightFront'),
@@ -399,7 +402,7 @@ function parseCondition(raw) {
 }
 
 module.exports = {
-  ACCESS_TIME,
+  ACCESS_TIME, FIELD_TIMES,
   CHARGE_TIME_SENTINEL,
   normalizeS05Params,
   parseCondition,

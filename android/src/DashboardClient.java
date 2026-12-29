@@ -42,7 +42,7 @@ final class DashboardClient {
     DashboardClient(NativeScreens ui) {
         this.ui=ui;
         settings=ui.context.getSharedPreferences("appearance",Context.MODE_PRIVATE);
-        theme=settings.getString("theme","compact");
+        theme=storedTheme(settings.getString("theme","compact"));
         for (String iso:Locale.getISOCountries()) {
             String name=new Locale("",iso).getDisplayCountry(Locale.ENGLISH);
             countries.put(array(iso,name+" ("+iso+")"));
@@ -461,13 +461,13 @@ final class DashboardClient {
             if ("theme".equals(detail)) {
                 if ("appearance".equals(id)) {
                     String chosen=values.getString("theme");
-                    if (Arrays.asList("studio","compact","milky").contains(chosen)) {
+                    if (Arrays.asList("compact","milky","signature").contains(chosen)) {
                         theme=chosen;
                         if (!sample) settings.edit().putString("theme",theme).apply();
-                        if ("Controls".equals(page) && !"studio".equals(theme)) page="Car";
+                        if ("Controls".equals(page) && !separateControls()) page="Car";
                     }
                 } else if ("exit".equals(id)) {
-                    if (sample) { forget(false); theme=settings.getString("theme","compact"); }
+                    if (sample) { forget(false); theme=storedTheme(settings.getString("theme","compact")); }
                     else if (!grant.isEmpty()) confirm(id,null,"Sign out and delete data?",
                             "This deletes your hosted session, vehicle history, settings and alerts, and the saved Energy data for this car on this phone.","Sign out");
                 } else if ("supportDetails".equals(id) || "guide".equals(id)) { parent=detail; detail=id; }
@@ -482,6 +482,12 @@ final class DashboardClient {
                 return;
             }
             switch (id) {
+                case "servicePlan":
+                    if (energy!=null && "Diagnostics".equals(page) && detail.isEmpty() &&
+                            energy.scope.equals(values.optString("scope"))) {
+                        energy.updatePlan(values);
+                    }
+                    return;
                 case "refresh": refresh(); return;
                 case "lowerTarget": editedTarget=true; target=Math.max(18,target-1); return;
                 case "raiseTarget": editedTarget=true; target=Math.min(32,target+1); return;
@@ -508,12 +514,22 @@ final class DashboardClient {
         });
     }
 
+    // Read legacy Studio preferences as Signature, including after leaving the sample car.
+    static String storedTheme(String value) {
+        if ("studio".equals(value) || "signature".equals(value)) return "signature";
+        return "milky".equals(value) ? "milky" : "compact";
+    }
+
+    private boolean separateControls() {
+        return "signature".equals(theme);
+    }
+
     private void render() {
         if (closed) return;
         try {
             JSONObject model=json("page",page,"detail",detail,"busy",busy,"status",status,
-                    "error",error,"locked",locked,"sample",sample,"theme",theme,"controls","studio".equals(theme),
-                    "themes",pairs("compact","Compact","milky","Milky","studio","Studio"),
+                    "error",error,"locked",locked,"sample",sample,"theme",theme,"controls",separateControls(),
+                    "themes",pairs("compact","Compact","milky","Milky","signature","Signature"),
                     "exit",sample?"Exit preview":grant.isEmpty()?"":"Sign out and delete data",
                     "dialog",pending!=null,"prompt",prompt,"warning",warning,"send",sendLabel);
             if ("login".equals(page)) {
@@ -525,6 +541,8 @@ final class DashboardClient {
                     .put(sms?"phone":"email",contact);
             } else if (!state.isNull("vehicle")) {
                 car.populate(model,state,events,target,climateId,expectOn);
+                if (energy!=null && ("Car".equals(page) || "Diagnostics".equals(page)))
+                    energy.overview(model,state,"Car".equals(page) && "signature".equals(theme));
                 if ("Energy".equals(page) && energy!=null) energy.populate(model,state,historyStatus);
                 if ("chargeControls".equals(detail) && energy!=null) energy.chargeRates(model,state);
             }

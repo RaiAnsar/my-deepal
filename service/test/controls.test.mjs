@@ -153,11 +153,14 @@ test('newer unrelated readings cannot confirm an earlier HVAC state', () => {
 
 test('only a later matching car report can confirm a specific climate request', () => {
   const stop = { id:'stop', after:500, on:false };
-  assert.deepEqual(climateReceipt({reportedAt:500, on:false}, stop), {});
-  assert.deepEqual(climateReceipt({reportedAt:501, on:true}, stop), {});
-  assert.deepEqual(climateReceipt({on:false}, stop), {});
   const reading = {reportedAt:501, on:false};
-  assert.equal(climateReceipt(reading, stop).climate.confirmedRequestId, stop.id);
-  assert.equal(climateReceipt(reading, {...stop, failed:true}).climate.failedRequestId, stop.id);
-  assert.equal(reading.confirmedRequestId, undefined);
+  const report = (climate=reading,polledAt=502,updatedAt=501) => ({climate,polledAt,updatedAt});
+  for (const c of [{reportedAt:500,on:false},{reportedAt:501,on:true},{on:false}])
+    assert.deepEqual(climateReceipt(report(c),stop,502),{});
+  assert.equal(climateReceipt(report(),stop,502).climate.confirmedRequestId,stop.id);
+  assert.equal(climateReceipt(report(),{...stop,failed:true},502).climate.failedRequestId,stop.id);
+  assert.equal(reading.confirmedRequestId,undefined);
+  for (const [now,poll,updated] of [[500,500],[502,500],[502,505],[621,621],[502,502,500],[502,502,503]]) {
+    assert.deepEqual(climateReceipt(report(reading,poll,updated),stop,now),{});
+  }
 });

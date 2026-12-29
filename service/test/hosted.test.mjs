@@ -1528,7 +1528,7 @@ test('optional control checks are bounded, expire from reports and cannot break 
   for (const type of ['horn','flash','windows','trunk','lock','private-upstream']) {
     await recordControl(car.store,type,'reply','refused',now);
   }
-  assert.deepEqual(car.store.get('controlChecks').map(c=>c.type),['lock','trunk','windows','flash']);
+  assert.deepEqual(car.store.get('controlChecks').map(c=>c.type),['lock','trunk','windows','flash','horn']);
   await recordControl(car.store,'lock','reply','private-upstream',now);
   assert.equal(car.store.get('controlChecks')[0].outcome,'refused');
   assert.equal(controlOutcome({status:'pending'}),'timedOut');
@@ -1736,12 +1736,199 @@ test('support history retains both directions and short failure codes only, incl
   }
   const {recordControl} = await import('../src/support-report.mjs');
   for (const code of ['123456','private-upstream',{},['073']]) {
-    await recordControl(car.store,'climate','reply','refused',at,{on:false,pin:'private-upstream'},code);
+    await recordControl(car.store,'climate','reply','refused',Math.floor(Date.now()/1000),{on:false,pin:'private-upstream'},code);
   }
   const checks = car.store.get('controlChecks');
-  assert.ok(checks.every(c=>c.direction==='Stop' && !('code' in c)));
+  assert.equal(checks.filter(c=>c.type==='climate').length,4);
+  assert.ok(checks.filter(c=>c.type==='climate').every(c=>c.direction==='Stop' && !('code' in c)));
+  assert.equal(checks.filter(c=>c.type==='windows').length,2);
   car.store.put('controlChecks',[{...checks[0],direction:'private-upstream',code:'123456'},checks[1]]);
   const {supportReport} = await car.getState();
   assert.match(supportReport,/Climate · Provider reply · failure reply · Stop/);
   assert.doesNotMatch(supportReport,/private-upstream|123456/);
+});
+
+test('a window reply requires all four newer positions, even for already done',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  for (const scenario of ['open','closed','unchanged','partial','stale','conflict','late']) {
+    const {car,device,ticket,confirm} = await savedControl();
+    const open = scenario === 'open';
+    const action = open ? 'openWindows' : 'closeWindows';
+    const request = await ticket(action);
+    const at = () => Math.floor(Date.now()/1000);
+    const before = at();
+    const state = () => ({
+      polledAt:at(),updatedAt:at(),accessReportedAt:at(),
+      openings:{windowsUncertain:false,windowsConflict:false,
+        windows:{frontLeft:open,frontRight:open,rearLeft:open,rearRight:open}},
+    });
+    let sends=0;
+    car.deepal.setWindows=async (_,value,auth)=>{
+      assert.equal(value,open);
+      await auth.beforeSend();
+      sends++;
+      return 'window';
+    };
+    car.deepal.waitForCommand=async()=>{
+      t.mock.timers.tick(2000);
+      const report=state();
+      if (scenario==='partial') report.openings.windows.rearRight=null;
+      if (scenario==='conflict') report.openings.windowsConflict=true;
+      if (scenario==='stale') report.accessReportedAt=before;
+      if (scenario==='unchanged'||scenario==='late') report.openings.windows.frontLeft=true;
+      car.store.put('state',report);
+      return {status:scenario==='unchanged'?'already_done':'success'};
+    };
+    const result=await confirm(device.confirm(request.challenge,action));
+    const match=['open','closed'].includes(scenario);
+    assert.equal(result.result,match?'success':'pending',scenario);
+    const observed=match?'matched':['unchanged','late'].includes(scenario)?'different':'waiting';
+    assert.equal(car.store.get('controlChecks')[0].observed,observed,scenario);
+    if (scenario==='late') {
+      t.mock.timers.tick(4000);
+      await car.checkObservations(state());
+      assert.match((await car.getState()).supportReport,/Windows .*Close · newer report matched/);
+    }
+    assert.equal(sends,1);
+  }
+});
+
+test('a day of separate control histories keeps opposite directions and links only the right late result',async()=>{
+  const {login,owner}=setup();
+  const car=owner(await login('driver'));
+  const {recordControl,recordObservation}=await import('../src/support-report.mjs');
+  const at=Math.floor(Date.now()/1000);
+  const add=(type,body,code)=>recordControl(car.store,type,'reply',code?'refused':'acknowledged',at,body,code,'cooldown','waiting');
+  const close=await add('windows',{open:false});
+  await add('climate',{on:false},1023);
+  await add('seatHeat',{driver:0},2001);
+  for (let i=0;i<8;i++) {
+    await add('windows',{open:true});
+    await add('climate',{on:true});
+    await add('seatHeat',{passenger:2});
+  }
+  await recordObservation(car.store,close,'different');
+  const report=(await car.getState()).supportReport;
+  assert.equal(car.store.get('controlChecks').length,12);
+  assert.equal(report.match(/newer report differs/g).length,1);
+  assert.match(report,/Windows .*Close · wake cooldown · newer report differs/);
+  assert.match(report,/Seat heat .*failure reply \(2001\) · Off/);
+  assert.match(report,/Climate .*failure reply \(1023\) · Stop/);
+  for (let i=0;i<10;i++) await recordControl(car.store,'windows','preparing','busy',at,{open:true});
+  const checks=car.store.get('controlChecks');
+  assert.equal(checks.filter(c=>c.outcome==='busy').length,1);
+  assert.ok(checks.some(c=>c.seq===close && c.observed==='different'));
+});
+
+test('a heater request awaiting its missing MQTT reading cannot be overtaken by Off',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(r=>setImmediate(r));};
+  const {login,owner,call}=setup();
+  const a=await login('driver'),car=owner(a);
+  car.capabilities=async()=>null;
+  car.store.put('vehicle',{carId:'fixture',protocolType:'MQTT'});
+  const at=()=>Math.floor(Date.now()/1000);
+  car.store.put('state',{updatedAt:at(),awake:true,comfortReportedAt:{seatHeat:{driver:null}}});
+  const waking=Promise.withResolvers(),started=Promise.withResolvers();
+  const calls=[];
+  car.deepal.wakeAndWaitForReport=async()=>{calls.push('wake');started.resolve();return waking.promise;};
+  car.deepal.setSeatHeat=async(_,levels,before)=>{await before();calls.push(levels.driver);return 'id';};
+  car.deepal.waitForCommand=async()=>({status:'success'});
+  car.poll=async()=>car.store.put('state',{updatedAt:at(),polledAt:at(),comfort:{seatHeat:{driver:2}},
+    comfortReportedAt:{seatHeat:{driver:at()}}});
+  const heat=driver=>call('command',{...a,body:{type:'seatHeat',driver}});
+  const first=heat(2);
+  await started.promise;
+  assert.deepEqual(calls,['wake']);
+  const next=await heat(0);
+  assert.equal(next.status,409);
+  assert.equal(next.data.error,'busy');
+  assert.match(next.data.message,/current request/);
+  waking.resolve(null);
+  await tick(0);
+  await tick(4000);
+  assert.equal((await first).data.result,'success');
+  assert.deepEqual(calls,['wake',2]);
+  assert.equal(car.busy.has('seatHeat'),false);
+  assert.match((await car.getState()).supportReport,/Seat heat .*another request in progress · Off/);
+});
+
+test('stale heater commands share the wake cooldown and verify the requested seat only',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(r=>setImmediate(r));};
+  const {login,owner}=setup();
+  const car=owner(await login('driver'));
+  car.capabilities=async()=>null;
+  car.store.put('vehicle',{carId:'fixture',protocolType:'MQTT'});
+  const at=()=>Math.floor(Date.now()/1000);
+  const seat=(driver,reportedAt)=>({polledAt:at(),updatedAt:at(),comfort:{seatHeat:{driver,passenger:0}},
+    comfortReportedAt:{seatHeat:{driver:reportedAt,passenger:at()}}});
+  let wakes=0, sends=0;
+  car.deepal.wakeAndWaitForReport=async()=>{wakes++;return null;};
+  car.deepal.setSeatHeat=async(_,levels,before)=>{
+    assert.equal(levels.driver,0);
+    await before();
+    sends++;
+    return 'seat';
+  };
+  for (const scenario of ['refused','same','different','matched']) {
+    const old=at()-1260;
+    car.store.put('state',seat(2,old));
+    car.deepal.waitForCommand=async()=>scenario==='refused'?{status:'failed',raw:{resultCode:2001}}:{status:'success'};
+    car.poll=async()=>car.store.put('state',seat(scenario==='different'?2:0,scenario==='same'?old:at()));
+    const request=car.command({type:'seatHeat',driver:0});
+    await tick(0);
+    await tick(4000);
+    const response=await request;
+    assert.equal(response.result,({refused:'failed',same:'pending',different:'pending',matched:'success'})[scenario]);
+    if (scenario==='refused') assert.match(response.state.supportReport,/Seat heat .*failure reply \(2001\) · Off/);
+    else assert.match(response.state.supportReport,/Seat heat .*Off · wake cooldown/);
+  }
+  await tick(12000);
+  await Promise.all(car.tasks);
+  assert.equal(wakes,1);
+  assert.equal(sends,4);
+});
+
+test('climate Stop stays pending until its own newer Off measurement, including a late passive read',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(r=>setImmediate(r));};
+  const at=()=>Math.floor(Date.now()/1000);
+  const {login,owner,call}=setup();
+  const a=await login('driver'),car=owner(a);
+  car.capabilities=async()=>null;
+  car.store.put('vehicle',{carId:'fixture',protocolType:'MQTT'});
+  const report=(on,reportedAt)=>car.store.put('state',{updatedAt:at(),polledAt:at(),climate:{on,reportedAt}});
+  const old=at()-1260;
+  report(false,old);
+  const calls=[];
+  car.deepal.wakeAndWaitForReport=async()=>{calls.push('wake');return null;};
+  car.deepal.setAirConditioner=async(_,on,temp,minutes,before)=>{
+    assert.equal(on,false);
+    await before();
+    calls.push('stop');
+    return 'climate';
+  };
+  car.deepal.waitForCommand=async()=>({status:'success'});
+  car.poll=async()=>{
+    report(false,calls.includes('read')?at():old);
+    calls.push('read');
+  };
+  const response=(await call('command',{...a,body:{type:'climate',on:false}})).data;
+  assert.equal(response.result,'pending');
+  assert.ok(response.climateRequestId);
+  await tick(4000);
+  const first=(await call('state',a)).data;
+  assert.equal(first.climate.confirmedRequestId,undefined);
+  assert.match(first.supportReport,/Climate .*Stop .*unconfirmed/);
+  await tick(12000);
+  await Promise.all(car.tasks);
+  const later=(await call('state',a)).data;
+  assert.equal(later.climate.confirmedRequestId,response.climateRequestId);
+  assert.match(later.supportReport,/Climate .*Stop .*newer report matched/);
+  assert.deepEqual(calls,['wake','stop','read','read']);
+  await tick(121000);
+  const past=await car.getState();
+  assert.equal(past.climate.confirmedRequestId,undefined);
+  assert.match(past.supportReport,/Last climate request · later report matched/);
 });

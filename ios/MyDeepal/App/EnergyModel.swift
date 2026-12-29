@@ -56,8 +56,18 @@ final class EnergyModel {
         }
     }
 
+    func maintenanceKey(electric: Bool) -> String? {
+        #if DEBUG
+        if AppEnvironment.isFixtureMode { return electric ? "fixture.service.ev" : "fixture.service.oil" }
+        #endif
+        return file.map { "service." + $0.lastPathComponent + (electric ? ".ev" : ".oil") }
+    }
+
     func clearCommunityLog() {
-        if let file { try? FileManager.default.removeItem(at: file) }
+        if let file {
+            for suffix in [".ev", ".oil"] { UserDefaults.standard.removeObject(forKey: "service." + file.lastPathComponent + suffix) }
+            try? FileManager.default.removeItem(at: file)
+        }
         configure(api: nil, config: nil)
         unreadable = false
         request = nil
@@ -113,7 +123,8 @@ final class EnergyModel {
         save()
     }
 
-    func setRate(_ rate: ElectricityRate) {
+    func setRate(_ rate: ElectricityRate, powertrain: Powertrain? = nil) {
+        if let powertrain { log.powertrain = powertrain }
         log.updateRate(rate)
         save()
     }
@@ -178,7 +189,7 @@ enum EarlierSignIns {
 
     private static var keys: [String] {
         UserDefaults.standard.dictionaryRepresentation().keys.filter {
-            $0.range(of: #"^hosted\.[0-9a-f]{64}\.obd\."#, options: .regularExpression) != nil
+            $0.hasPrefix("service.hosted-energy-") || $0.range(of: #"^hosted\.[0-9a-f]{64}\.obd\."#, options: .regularExpression) != nil
         }
     }
 

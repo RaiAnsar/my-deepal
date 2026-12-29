@@ -25,7 +25,7 @@ final class HorizonArt {
             paint.setFilterBitmap(true);
             if (sky != null) canvas.drawBitmap(sky,null,new RectF(0,0,w,h),paint);
             paint.setShader(new LinearGradient(0,0,0,h,
-                    new int[]{0xe0080c10,0x18080c10,0x10080c10,0xff080c10},
+                    new int[]{0xe0080c10,0x31080c10,0x1a080c10,0xff080c10},
                     new float[]{0,.4f,.67f,1},Shader.TileMode.CLAMP));
             canvas.drawRect(0,0,w,h,paint);
             paint.setShader(null);
@@ -35,13 +35,13 @@ final class HorizonArt {
             RectF oval = new RectF(.05f*w,y-.084f*w,.95f*w,y+.084f*w);
             paint.setStyle(Paint.Style.STROKE);
             paint.setColor(MINT);
-            for (int i=10;i>=1;i--) {
+            for (int i=5;i>=1;i--) {
                 paint.setStrokeWidth(w*.008f*i);
-                paint.setAlpha(4+36/i);
+                paint.setAlpha(2+19/i);
                 canvas.drawOval(oval,paint);
             }
-            paint.setStrokeWidth(.004f*w);
-            paint.setAlpha(220);
+            paint.setStrokeWidth(.003f*w);
+            paint.setAlpha(150);
             canvas.drawOval(oval,paint);
             paint.setAlpha(255);
             float cy = bottom - .216f*w;

@@ -155,7 +155,13 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence. The S05 side view is from ha-deepal-alternative (MIT). Fault code descriptions come from dtc-database by Wal33D, also under the MIT licence.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("My Deepal is an independent app. It is not made, endorsed or supported by Deepal or Changan. The car connection and the top view of the car come from homey-deepal by hrkvalvik, built on ha-deepal-alternative by Sunek0, both under the MIT licence. The S05 side view is from ha-deepal-alternative (MIT). Fault code descriptions come from dtc-database by Wal33D, also under the MIT licence.")
+                        Link(destination: URL(string: "https://github.com/malikzaka786/my-deepal/tree/ios-redesign/docs/ios-redesign")!) {
+                            Text("Signature design and artwork by Malik Zaka ↗")
+                                .frame(minHeight: 44, alignment: .leading)
+                        }
+                    }
                 }
                 .listRowBackground(Theme.surface)
             }
@@ -173,7 +179,7 @@ struct SettingsView: View {
                 if model.settings == nil { await model.loadSettings() }
             }
             .sheet(isPresented: $setupControls) { ControlSheet(model: model, action: .setup).appAppearance() }
-            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy, batteryOnly: model.batteryOnly) }
+            .sheet(isPresented: $showRate) { ElectricitySettings(energy: model.energy, state: model.state) }
             .sheet(isPresented: $showSignIn) { SignInView(model: model).appAppearance() }
         }
     }

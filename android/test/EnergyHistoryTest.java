@@ -30,6 +30,30 @@ public final class EnergyHistoryTest {
         drive.merge(rows);
         drive.merge(rows);
         assert screen(drive).getString("kwh").equals("10%");
+        JSONObject schedule=json("due",200,"interval",1000,"lead",175,"scope","sample");
+        assert ServicePlan.valid(schedule,null);
+        assert !ServicePlan.valid(json("due",1,"interval",200,"lead",200),null);
+        assert !ServicePlan.valid(json("due",1,"interval",200,"lead",10,"completed",1),null);
+        drive.updatePlan(schedule);
+        JSONObject home=new JSONObject();
+        drive.overview(home,json("odometerKm",30),true);
+        assert home.getBoolean("serviceSoon") && home.getString("serviceLeft").equals("170 km left");
+        assert home.getJSONArray("lastDrive").getString(2).equals("20 km");
+        assert home.getJSONArray("lastDrive").getString(3).equals("10%");
+        assert screen(drive).getString("kwh").equals("10%");
+        home=new JSONObject();
+        drive.overview(home,json("odometerKm",225),false);
+        assert home.getString("serviceLeft").equals("25 km overdue");
+        assert !home.has("lastDrive");
+        try {
+            drive.updatePlan(schedule.put("scope","another"));
+            throw new AssertionError("Wrong vehicle accepted");
+        } catch (IllegalArgumentException expected) {}
+        drive.tap("powertrain",json("powertrain","batteryOnly"));
+        home=new JSONObject();
+        drive.overview(home,json("odometerKm",220),true);
+        assert !home.has("servicePlan") && home.getJSONArray("lastDrive").getString(4).isEmpty();
+        drive.tap("powertrain",json("powertrain","automatic"));
         assert screen(drive).getJSONArray("sessions").length()==1;
         drive.tap("pricing",price("50","","300"));
         assert screen(drive).getString("kwh").equals("5 kWh");

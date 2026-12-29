@@ -19,6 +19,7 @@ final class NativeDashboard extends NativeScreens {
     private Bitmap car, perspective, sky;
     private java.util.List<String> renderedParts;
     private boolean moreTools;
+    private String controlSection="Vehicle", healthSection="Overview";
     private boolean showExterior;
     private final Runnable ageTick = () -> {
         if (data != null) draw();
@@ -114,17 +115,20 @@ final class NativeDashboard extends NativeScreens {
             if (needsAge) surface.postDelayed(ageTick,60000);
             return;
         }
-        boolean studio = yes("controls");
+        boolean separateControls = yes("controls");
         boolean scenic = "Car".equals(page) && "compact".equals(str("theme"));
         String position = page + str("dates") + yes("charges") + yes("ev");
+        position+=str("theme") + ("Controls".equals(page)?controlSection:"Diagnostics".equals(page)?healthSection:"");
         int y = position.equals(returnTab) ? returnOffset : 0;
         surface.removeAllViews();
-        surface.setBackgroundColor(bg);
+        if (signature()) {
+            surface.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{hero,bg,bg}));
+        } else surface.setBackgroundColor(bg);
         surface.setGravity(TOP | CENTER_HORIZONTAL);
         int width = Math.min(availableWidth(),dp(560));
         LinearLayout header = row();
         header.setPadding(dp(16),dp(6),dp(14),dp(6));
-        String title = "Car".equals(page) ? str("name") : studio && "Diagnostics".equals(page) ? "Health" : page;
+        String title = "Car".equals(page) ? str("name") : separateControls && "Diagnostics".equals(page) ? "Health" : page;
         TextView heading = type(title,scenic ? 18 : 25,ink,true);
         heading.setLetterSpacing(-.025f);
         flex(header,heading);
@@ -168,6 +172,13 @@ final class NativeDashboard extends NativeScreens {
         }
         switch (page) {
             case "Car":
+                if (signature() && yes("serviceSoon")) healthSection="Overview";
+                maintenance(body,true);
+                if (signature()) {
+                    signatureHome(body,stale,width);
+                    alerts(body);
+                    break;
+                }
                 if (scenic) {
                     shortcuts(body,width);
                     summaries(body,width,stale);
@@ -176,18 +187,30 @@ final class NativeDashboard extends NativeScreens {
                     break;
                 }
                 overview(body,stale);
-                if (studio) {
-                    LinearLayout open = card(body);
-                    pair(open,"Climate",str("cabin"),16);
-                    note(open,str("climateReport"),muted);
-                    space(open,10);
-                    open.addView(button("Vehicle controls","tabControls",bg,accent),MATCH_PARENT,WRAP_CONTENT);
-                } else controls(body);
+                controls(body);
                 alerts(body);
                 break;
-            case "Controls": controls(body); break;
+            case "Controls":
+                if (signature()) signatureControls(body); else controls(body);
+                break;
             case "Energy": energy(body); break;
-            case "Diagnostics": diagnostics(body); break;
+            case "Diagnostics":
+                if (signature()) {
+                    sections(body,false,"Overview","Alerts","Diagnostics");
+                    if ("Alerts".equals(healthSection)) alerts(body);
+                    else if ("Diagnostics".equals(healthSection)) diagnostics(body);
+                    else {
+                        maintenance(body,false);
+                        vehicleWarnings(body,new VehicleLayers(!stale && VehicleReport.currentAccess(data,VehicleReport.now())?
+                                data.optJSONObject("openings"):null));
+                        link(body,"Tire pressure","pressure");
+                        alerts(body);
+                    }
+                } else {
+                    maintenance(body,false);
+                    diagnostics(body);
+                }
+                break;
             default: reset(); return;
         }
         LinearLayout nav = row();
@@ -197,11 +220,11 @@ final class NativeDashboard extends NativeScreens {
         nav.setBackground(glass);
         nav.setElevation(dp(6));
         nav.setClickable(true);
-        tab(nav,"Car",studio ? "Home" : "Car",R.drawable.ic_vehicle);
-        if (studio) tab(nav,"Controls","Controls",R.drawable.ic_settings);
+        tab(nav,"Car",separateControls ? "Home" : "Car",R.drawable.ic_vehicle);
+        if (separateControls) tab(nav,"Controls","Controls",R.drawable.ic_settings);
         tab(nav,"Energy","Energy",R.drawable.ic_energy);
-        tab(nav,"Diagnostics",studio ? "Health" : "Diagnostics",R.drawable.ic_health);
-        int navWidth = Math.min(width-dp(24),dp(studio ? 394 : 316));
+        tab(nav,"Diagnostics",separateControls ? "Health" : "Diagnostics",R.drawable.ic_health);
+        int navWidth = Math.min(width-dp(24),dp(separateControls ? 394 : 316));
         FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(navWidth,WRAP_CONTENT,BOTTOM | CENTER_HORIZONTAL);
         pos.bottomMargin = dp(10);
         nav.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom) -> {
@@ -323,6 +346,10 @@ final class NativeDashboard extends NativeScreens {
         status.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> art.setPadding(0,0,0,b-t));
         scene.addView(content,MATCH_PARENT,WRAP_CONTENT);
         parent.addView(scene,MATCH_PARENT,WRAP_CONTENT);
+        vehicleWarnings(parent,layers);
+    }
+
+    private void vehicleWarnings(LinearLayout parent,VehicleLayers layers) {
         if (yes("tireAlarm")) warning(parent,"Tire warning · Check pressure","pressure");
         if (!layers.openItems.isEmpty()) warning(parent,"Open · "+TextUtils.join(", ",layers.openItems),null);
         if (layers.windowConflict) warning(parent,"Window readings disagree. Check the car.",null);
@@ -331,6 +358,168 @@ final class NativeDashboard extends NativeScreens {
             unknownWindow.setPadding(dp(18),dp(5),dp(18),dp(5));
             parent.addView(unknownWindow);
         }
+    }
+
+    // Malik Zaka’s Signature design uses the same report and command handlers as Compact.
+    private void signatureHome(LinearLayout body,boolean stale,int width) {
+        boolean current=!stale && VehicleReport.currentAccess(data,VehicleReport.now());
+        VehicleLayers layers=new VehicleLayers(current?data.optJSONObject("openings"):null);
+        LinearLayout range=row();
+        TextView km=type(str("range"),46,ink,true);
+        km.setLetterSpacing(-.04f);
+        range.addView(km);
+        space(range,6);
+        range.addView(type("km",19,muted,false));
+        space(range,14);
+        flex(range,type(str("rangeLabel"),14,muted,false));
+        body.addView(range);
+        FrameLayout heroCar=new FrameLayout(context);
+        ImageView carView=new ImageView(context);
+        carView.setImageBitmap(exterior(layers));
+        carView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        carView.setScaleX(1.18f);
+        carView.setScaleY(1.18f);
+        heroCar.addView(carView,MATCH_PARENT,MATCH_PARENT);
+        heroCar.addView(round(R.drawable.ic_tire,"Tire pressure","pressure"),
+                new FrameLayout.LayoutParams(dp(48),dp(48),END|BOTTOM));
+        body.addView(heroCar,MATCH_PARENT,Math.round((width-dp(28))*.56f));
+        boolean unknown=!current || data.isNull("isLocked");
+        LinearLayout status=row();
+        if (!unknown) {
+            status.addView(icon(yes("isLocked")?R.drawable.ic_doors:R.drawable.ic_unlocked,
+                    yes("isLocked")?accent:warn),dp(18),dp(18));
+            space(status,7);
+        }
+        flex(status,type(unknown?"Lock unknown":str("lock"),15,unknown?muted:yes("isLocked")?ink:warn,true));
+        if (yes("hasClimate")) status.addView(type("Cabin  "+str("cabin"),14,muted,false));
+        body.addView(status);
+        vehicleWarnings(body,layers);
+        space(body,8);
+        String charge=str("charging");
+        level(body,charge.isEmpty() || "Unplugged".equals(charge)?"Electric":(stale?"Last · ":"")+charge,
+                "percent","electric","battery",R.drawable.ic_energy,"chargeControls");
+        if (yes("fuelTank")) level(body,"Fuel","fuelLevel","fuel","petrol",R.drawable.ic_fuel,"tabEnergy");
+        link(body,"Charging settings","chargeControls");
+        JSONArray drive=list("lastDrive");
+        if (drive.length()>0) {
+            LinearLayout last=card(body);
+            last.setBackground(shape(tile,20));
+            pair(last,drive.optString(0),"See all  ↗",17);
+            note(last,drive.optString(1),muted);
+            space(last,10);
+            boolean narrow=width<dp(355) || context.getResources().getConfiguration().fontScale>1.15f;
+            LinearLayout stats=narrow?column():row();
+            String[] names={"Distance","Battery used","Est. fuel"};
+            for (int i=0;i<names.length;i++) {
+                String value=drive.optString(i+2);
+                if (value.isEmpty()) continue;
+                if (narrow) pair(stats,names[i],value,14);
+                else {
+                    LinearLayout metric=column();
+                    metric.addView(type(names[i],12,muted,false));
+                    space(metric,4);
+                    metric.addView(type(value,16,ink,true));
+                    flex(stats,metric);
+                }
+            }
+            last.addView(stats);
+            bind(last,"tabEnergy");
+        }
+    }
+
+    private void level(LinearLayout parent,String title,String value,String distance,String reading,int asset,String id) {
+        LinearLayout line=row(), label=column(), amounts=column();
+        line.setPadding(dp(2),dp(10),dp(2),dp(10));
+        line.setMinimumHeight(dp(64));
+        line.addView(icon(asset,accent),dp(24),dp(24));
+        space(line,12);
+        label.addView(type(title,16,ink,true));
+        bar(label,data.optDouble(reading),accent);
+        flex(line,label);
+        space(line,15);
+        amounts.setGravity(END);
+        amounts.addView(type(str(value),19,ink,true));
+        amounts.addView(type(str(distance),13,muted,false));
+        line.addView(amounts);
+        space(line,10);
+        line.addView(icon(R.drawable.ic_forward,muted),dp(14),dp(14));
+        ripple(line,Color.TRANSPARENT,15);
+        bind(line,id);
+        parent.addView(line,MATCH_PARENT,WRAP_CONTENT);
+    }
+
+    private void sections(LinearLayout parent,boolean controls,String... choices) {
+        LinearLayout tabs=row();
+        tabs.setGravity(BOTTOM);
+        for (String title:choices) {
+            if (title.equals("Climate") && !yes("hasClimate") || title.equals("Seats") && !yes("seats")) continue;
+            boolean selected=title.equals(controls?controlSection:healthSection);
+            LinearLayout tab=column();
+            TextView label=type(title,15,selected?accent:muted,selected);
+            label.setGravity(CENTER);
+            label.setMinHeight(dp(48));
+            tab.addView(label,MATCH_PARENT,WRAP_CONTENT);
+            View line=new View(context);
+            line.setBackground(shape(selected?accent:edge,2));
+            tab.addView(line,MATCH_PARENT,dp(2));
+            tab.setSelected(selected);
+            action(tab,()->{
+                if (controls) controlSection=title; else healthSection=title;
+                draw();
+            });
+            flex(tabs,tab);
+        }
+        space(parent,8);
+        parent.addView(tabs);
+        space(parent,14);
+    }
+
+    private void mapControl(LinearLayout side,String title,int asset,String id) {
+        LinearLayout line=row();
+        shortcut(line,title,asset,id);
+        side.addView(line,MATCH_PARENT,WRAP_CONTENT);
+    }
+
+    private void signatureControls(LinearLayout body) {
+        if (controlSection.equals("Climate") && !yes("hasClimate") || controlSection.equals("Seats") && !yes("seats"))
+            controlSection="Vehicle";
+        sections(body,true,"Vehicle","Climate","Seats");
+        if (!"Vehicle".equals(controlSection)) {
+            boolean cabin="Climate".equals(controlSection);
+            ImageView art=new ImageView(context);
+            art.setImageResource(cabin?R.drawable.cabin_rhd:R.drawable.cabin_seats);
+            art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            art.setBackground(shape(cabin?Color.BLACK:Color.TRANSPARENT,20));
+            art.setClipToOutline(true);
+            body.addView(art,MATCH_PARENT,dp(cabin?184:230));
+            if (cabin) climate(body);
+            else seats(body);
+            return;
+        }
+        LinearLayout map=row(),left=column(),right=column();
+        if (yes("flash")) {
+            mapControl(left,"Flash",R.drawable.ic_flash,"flash");
+            mapControl(right,"Horn",R.drawable.ic_horn,"horn");
+            space(left,56);
+            space(right,88);
+        }
+        if (yes("windows")) mapControl(left,"Windows",R.drawable.ic_window,"windows");
+        if (yes("trunk")) mapControl(right,"Trunk",R.drawable.ic_trunk,"trunk");
+        flex(map,left);
+        ImageView top=new ImageView(context);
+        top.setImageBitmap(car);
+        map.addView(top,new LinearLayout.LayoutParams(0,dp(302),1.65f));
+        flex(map,right);
+        body.addView(map,MATCH_PARENT,WRAP_CONTENT);
+        boolean fresh=VehicleReport.currentAccess(data,VehicleReport.now());
+        vehicleWarnings(body,new VehicleLayers(fresh?data.optJSONObject("openings"):null));
+        if (yes("doors")) {
+            space(body,12);
+            String lock=!fresh || data.isNull("isLocked")?"Lock unknown":str("lock");
+            body.addView(button("Doors  ·  "+lock,"doors",bg,accent),MATCH_PARENT,WRAP_CONTENT);
+        }
+        link(body,"Tire pressure","pressure");
+        if (yes("flash")) link(body,"Find car","find");
     }
 
     private void warning(LinearLayout parent,String message,String action) {

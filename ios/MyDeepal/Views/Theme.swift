@@ -42,29 +42,40 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum DashboardTheme: String, CaseIterable, Identifiable {
-    case compact, milky, studio
+    case compact, milky, signature
+
+    // Keep earlier Studio selections without rewriting the user's preferences.
+    init?(rawValue: String) {
+        switch rawValue {
+        case "compact": self = .compact
+        case "milky": self = .milky
+        case "studio", "signature": self = .signature
+        default: return nil
+        }
+    }
 
     static let key = "dashboardTheme"
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
+    var separateControls: Bool { self == .signature }
     var icon: String {
         switch self {
         case .compact: "rectangle.grid.2x2"
         case .milky: "cloud.fill"
-        case .studio: "rectangle.split.3x1"
+        case .signature: "signature"
         }
     }
 
-    var spacing: CGFloat { self == .compact ? 10 : 18 }
+    var spacing: CGFloat { self == .compact ? 14 : 18 }
     var accent: Color {
         switch self {
         case .compact: .accentColor
         case .milky: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
             ? UIColor(red: 0.77, green: 0.72, blue: 1, alpha: 1)
             : UIColor(red: 0.31, green: 0.24, blue: 0.72, alpha: 1) })
-        case .studio: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-            ? UIColor(red: 0.26, green: 0.88, blue: 0.8, alpha: 1)
-            : UIColor(red: 0, green: 0.46, blue: 0.5, alpha: 1) })
+        case .signature: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0.24, green: 0.88, blue: 0.83, alpha: 1)
+            : UIColor(red: 0, green: 0.44, blue: 0.46, alpha: 1) })
         }
     }
 }
@@ -76,7 +87,11 @@ struct DashboardBackground: View {
     var body: some View {
         switch theme {
         case .compact: Theme.ground
-        case .studio: scheme == .dark ? Color.black : Color.white
+        case .signature:
+            LinearGradient(colors: scheme == .dark
+                ? [Color(red: 0.064, green: 0.078, blue: 0.104), Color(red: 0.035, green: 0.042, blue: 0.058)]
+                : [Color(red: 0.908, green: 0.925, blue: 0.971), Color(red: 0.97, green: 0.975, blue: 1)],
+                startPoint: .top, endPoint: .center)
         case .milky:
             LinearGradient(colors: scheme == .dark
                 ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.07, green: 0.09, blue: 0.14)]
@@ -129,8 +144,8 @@ struct DashboardPicker<Value: Hashable>: View {
             }
             .accessibilityLabel(label)
             .accessibilityValue(title(selection))
-        } else if theme == .studio && options.count > 2 {
-            StudioTabs(options: options, selection: $selection, title: title)
+        } else if theme.separateControls && (options.count > 2 || (theme == .signature && showsLabel == false)) {
+            SignatureTabs(accent: theme.accent, options: options, selection: $selection, title: title)
         } else {
             picker.pickerStyle(.segmented)
         }
@@ -145,7 +160,8 @@ struct DashboardPicker<Value: Hashable>: View {
     }
 }
 
-private struct StudioTabs<Value: Hashable>: View {
+private struct SignatureTabs<Value: Hashable>: View {
+    let accent: Color
     let options: [Value]
     @Binding var selection: Value
     let title: (Value) -> String
@@ -157,11 +173,11 @@ private struct StudioTabs<Value: Hashable>: View {
                 Button { selection = option } label: {
                     Text(title(option))
                         .font(.subheadline.weight(selected ? .bold : .medium))
-                        .foregroundStyle(selected ? DashboardTheme.studio.accent : Theme.muted)
+                        .foregroundStyle(selected ? accent : Theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .padding(.vertical, 2)
                         .overlay(alignment: .bottom) {
-                            if selected { Capsule().fill(DashboardTheme.studio.accent).frame(height: 3) }
+                            if selected { Capsule().fill(accent).frame(height: 3) }
                         }
                         .contentShape(Rectangle())
                 }
@@ -195,12 +211,13 @@ private struct CardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let milky = theme == .milky
-        let flat = theme == .studio && borderTint == nil
-        let shape = RoundedRectangle(cornerRadius: flat ? 0 : milky ? radius + 9 : min(radius, 16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: milky ? radius + 9 : min(radius, 16), style: .continuous)
         let strokeColor: Color = if contrast == .increased {
             borderTint ?? Color.primary.opacity(0.45)
         } else if let borderTint {
             borderTint.opacity(colorScheme == .dark ? 0.42 : 0.32)
+        } else if theme == .signature {
+            Color.clear
         } else if milky {
             Color.white.opacity(colorScheme == .dark ? 0.14 : 0.85)
         } else {
@@ -208,14 +225,11 @@ private struct CardModifier: ViewModifier {
         }
 
         content
-            .padding(padding == 0 ? 0 : flat ? 0 : milky ? padding + 3 : max(10, padding - 2))
+            .padding(padding == 0 ? 0 : milky ? padding + 3 : max(10, padding - 2))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(flat ? Color.clear : Theme.surface.opacity(milky && !reduceTransparency ? 0.86 : 1), in: shape)
-            .overlay(alignment: .bottom) { if flat { Divider().offset(y: 9) } }
+            .background(Theme.surface.opacity(milky && !reduceTransparency ? 0.86 : 1), in: shape)
             .overlay {
-                if !flat {
-                    shape.strokeBorder(strokeColor, lineWidth: colorScheme == .dark ? 0.8 : 0.6)
-                }
+                shape.strokeBorder(strokeColor, lineWidth: colorScheme == .dark ? 0.8 : 0.6)
             }
             .shadow(color: milky ? theme.accent.opacity(0.10) : .clear, radius: milky ? 18 : 0, y: 8)
     }

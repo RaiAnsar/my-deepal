@@ -84,7 +84,7 @@ test('a Stop network error waits for one read before warning, with no wake or re
       if (scenario === 'poll failed') throw new Error('unavailable');
       if (scenario === 'slow') await new Promise(resolve => setTimeout(resolve, 16000));
       const reportedAt = { during:sentAt+10, 'at send':sentAt, old:sentAt-600, future:now()+300 }[scenario] ?? now();
-      storage.set('state', { polledAt:now(), climate:{ on:scenario === 'missing' ? null : scenario === 'still on', reportedAt } });
+      storage.set('state', { polledAt:now(), updatedAt:now(), climate:{ on:scenario === 'missing' ? null : scenario === 'still on', reportedAt } });
     };
     const reply = car.command({ type:'climate', on:scenario === 'start', tempC:28, waitSeconds:6 });
     await tick(0);

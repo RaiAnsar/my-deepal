@@ -300,6 +300,7 @@ async function releasePush(car) {
 
 export async function erase(car) {
   await releasePush(car);
+  car.observations?.clear();
   car.deepal = null;
   await car.store.deleteAlarm();
   await car.store.deleteAll();
@@ -332,6 +333,7 @@ export async function acceptOwner(car,session,digest) {
     if (vehicles.length !== 1 || !vehicles[0].carId) return null;
     const vehicle = vehicles[0];
     const localScope = await energyScope(session,vehicle);
+    car.observations?.clear();
     const previous = await car.store.get('vehicle');
     // A changed vehicle must never inherit another vehicle's history or preferences.
     const priorGrant = await car.store.get('grant');

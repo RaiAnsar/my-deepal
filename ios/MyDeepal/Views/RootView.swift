@@ -23,15 +23,15 @@ struct RootView: View {
 
     private var showsCarReport: Bool {
         selection == .car || selection == .controls ||
-            (theme == .studio && selection == .diagnostics)
+            (theme.separateControls && selection == .diagnostics)
     }
 
     private var tabs: some View {
         TabView(selection: $selection) {
-            Tab(theme == .studio ? "Home" : "Car", systemImage: "car.side.fill", value: Section.car) {
+            Tab(theme.separateControls ? "Home" : "Car", systemImage: theme == .signature ? "house" : "car.side.fill", value: Section.car) {
                 MainView(model: model, showSettings: $showSettings) { selection = .energy }
             }
-            if theme == .studio {
+            if theme.separateControls {
                 Tab("Controls", systemImage: "slider.horizontal.3", value: Section.controls) {
                     MainView(model: model, showSettings: $showSettings, controlsOnly: true) { selection = .energy }
                 }
@@ -39,13 +39,13 @@ struct RootView: View {
             Tab("Energy", systemImage: "bolt.fill", value: Section.energy) {
                 EnergyView(model: model)
             }
-            Tab(theme == .studio ? "Health" : "Diagnostics", systemImage: "waveform.path.ecg", value: Section.diagnostics) {
+            Tab(theme.separateControls ? "Health" : "Diagnostics", systemImage: theme == .signature ? "heart.text.square" : "waveform.path.ecg", value: Section.diagnostics) {
                 DiagnosticsView(model: diagnostics, rate: model.energy.log.rate, batteryOnly: model.batteryOnly, car: model)
             }
         }
         .modifier(DashboardSession(model: model, showSettings: $showSettings, carVisible: showsCarReport) { selection = $0 })
         .onChange(of: theme) { _, value in
-            if value != .studio && selection == Section.controls { selection = .car }
+            if !value.separateControls && selection == Section.controls { selection = .car }
         }
         .task(id: scenePhase == .active && model.isConfigured && selection != .diagnostics) {
             guard scenePhase == .active, model.isConfigured, selection != .diagnostics else { return }
@@ -87,7 +87,7 @@ struct QuickGuide: View {
     let jump: (RootView.Section) -> Void
     @AppStorage(DashboardTheme.key) private var theme = DashboardTheme.compact
     @Environment(\.dismiss) private var dismiss
-    private var studio: Bool { theme == .studio }
+    private var separateControls: Bool { theme.separateControls }
 
     var body: some View {
         NavigationStack {
@@ -102,8 +102,8 @@ struct QuickGuide: View {
                         .frame(maxWidth: .infinity, maxHeight: 158)
                         .accessibilityHidden(true)
                     VStack(spacing: 0) {
-                        Button { jump(studio ? .controls : .car) } label: {
-                            row("car.side.fill", studio ? "Controls" : "Car",
+                        Button { jump(separateControls ? .controls : .car) } label: {
+                            row("car.side.fill", separateControls ? "Controls" : "Car",
                                 "Doors, windows, climate and seat controls")
                         }
                         if model.state?.battery != nil {
@@ -111,7 +111,7 @@ struct QuickGuide: View {
                             NavigationLink {
                                 ChargingView(model: model)
                             } label: {
-                                row("bolt.car.fill", "Charging", "\(studio ? "Home" : "Car") → Charging for targets and schedules")
+                                row("bolt.car.fill", "Charging", "\(separateControls ? "Home" : "Car") → Charging for targets and schedules")
                             }
                         }
                         Divider()
@@ -121,7 +121,7 @@ struct QuickGuide: View {
                         if !model.isSample {
                             Divider()
                             Button { jump(.diagnostics) } label: {
-                                row("waveform.path.ecg", studio ? "Health" : "Diagnostics",
+                                row("waveform.path.ecg", separateControls ? "Health" : "Diagnostics",
                                     "Battery and fault checks with an OBD adapter")
                             }
                         }

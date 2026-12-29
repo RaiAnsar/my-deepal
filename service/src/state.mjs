@@ -177,12 +177,22 @@ function snapshot({ live, rest, prev, now, mqttExpected, receivedAt }) {
   const charging = chargeState === null ? null : chargeState.startsWith('charging');
   const plugged = chargeState === null ? pick(main.chargerConnected) : chargeState !== 'unplugged';
 
+  const measuredAt = (packet, field) => {
+    const at = packet?.fieldTimes && field ? packet.fieldTimes[field] : packet?.lastUpdated;
+    return !packet?.raw?.timeEstimated && Number.isSafeInteger(at) && at > 0 &&
+      at <= packet.lastUpdated && packet.lastUpdated <= receivedAt ? at : null;
+  };
   const limitSource = rest?.chargeLimitPercent != null ? rest : live?.chargeLimitPercent != null ? live : null;
   const limit = limitSource?.chargeLimitPercent ?? (!rest ? prev?.battery?.limitPercent : null);
-  const limitReportedAt = limitSource ? limitSource.lastUpdated ?? null : prev?.battery?.limitReportedAt;
+  const limitReportedAt = limitSource ? measuredAt(limitSource) : prev?.battery?.limitReportedAt;
   const schedule = rest ? chargePlan(rest.raw?.charge) : prev?.battery?.schedule;
-  if (schedule && rest) schedule.reportedAt = rest.lastUpdated ?? null;
+  if (schedule && rest) schedule.reportedAt = measuredAt(rest);
   const climateSource = typeof live?.climateOn === 'boolean' ? live : typeof rest?.climateOn === 'boolean' ? rest : null;
+  // Display may carry old values forward. Only the exact source of each
+  // requested field may corroborate an action, never a fallback value.
+  const heatAt = side => live?.seatHeat?.[side] != null ? measuredAt(live,side+'SeatHeatStatus')
+    : rest?.seatHeat?.[side] != null ? measuredAt(rest) : null;
+  const ventAt = (side,key) => live?.raw?.seat?.[key]?.ventStatus != null ? measuredAt(live,side+'SeatAirStatus') : null;
   const liveRaw = (live && live.raw) || {};
   const fuelRaw = liveRaw.fuel || {};
   const seatRaw = liveRaw.seat || {};
@@ -230,11 +240,18 @@ function snapshot({ live, rest, prev, now, mqttExpected, receivedAt }) {
     },
     climate: {
       on: pick(climateSource?.climateOn, live ? null : prev?.climate?.on),
-      reportedAt: climateSource ? climateSource.lastUpdated ?? null : live ? null : prev?.climate?.reportedAt ?? null,
+      reportedAt: climateSource ? measuredAt(climateSource,'airStatus') : live ? null : prev?.climate?.reportedAt ?? null,
       targetC: pick(main.targetTemperatureC, prev && prev.climate.targetC),
+      targetReportedAt: main.targetTemperatureC != null ? measuredAt(main,'airConditioningSetTemperature')
+        : prev?.climate?.targetReportedAt ?? null,
       insideC,
       outsideC: pick(main.outsideTemperatureC),
       humidityPercent: relativeHumidity(main.humidityPercent, insideC),
+    },
+    comfortReportedAt: {
+      seatHeat: {driver:heatAt('driver'), passenger:heatAt('passenger')},
+      seatVent: {driver:ventAt('driver','leftFront'), passenger:ventAt('passenger','rightFront')},
+      steeringHeat: typeof rest?.steeringWheelHeat === 'boolean' ? measuredAt(rest) : null,
     },
     comfort: {
       seatHeat: { driver: seat('driver'), passenger: seat('passenger') },

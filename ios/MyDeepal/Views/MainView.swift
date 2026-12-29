@@ -71,6 +71,9 @@ struct MainView: View {
             .toolbar(scenic ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    if theme == .signature && !controlsOnly {
+                        Button { model.focusAlerts = true } label: { Label("Recent alerts", systemImage: "bell") }
+                    }
                     Menu { ThemePicker().pickerStyle(.inline) } label: {
                         Label("Theme", systemImage: "paintpalette")
                     }
@@ -132,7 +135,14 @@ struct MainView: View {
                 notice("The service could not read the car yet", detail: last, symbol: "exclamationmark.triangle.fill")
             }
             if stored.hasReading {
-                if scenic {
+                if theme == .signature && !controlsOnly {
+                    TimelineView(.periodic(from: .now, by: 30)) { clock in
+                        let display = model.isSample ? stored : stored.accessDisplay(at: clock.date)
+                        SignatureHome(model: model, state: display, now: clock.date, openEnergy: openEnergy,
+                                      openCharging: { showCharging = true }, confirm: confirm)
+                    }
+                    .id("tires")
+                } else if scenic {
                     TimelineView(.periodic(from: .now, by: 20)) { clock in
                         let display = model.isSample ? stored : stored.accessDisplay(at: clock.date)
                         let climate = display.hasClimatePanel
@@ -156,9 +166,12 @@ struct MainView: View {
                         VehicleHero(model: model, state: state, settings: model.settings, openEnergy: openEnergy, openCharging: { showCharging = true }, confirm: confirm).id("tires")
                         WarningsCard(state: state)
                     }
-                    if theme != .studio || controlsOnly { controls(state) }
+                    if !theme.separateControls || controlsOnly { controls(state) }
                 }
                 if !controlsOnly {
+                    if !model.isSample, let key = model.energy.maintenanceKey(electric: model.batteryOnly) {
+                        Maintenance(car: model, key: key, reminderOnly: true).id(key)
+                    }
                     AlertsCard(model: model).id("alerts")
                 }
             } else {
@@ -199,7 +212,8 @@ struct MainView: View {
                     if !pages.contains(controlPage) { controlPage = "Vehicle" }
                 }
             if active == "Vehicle" {
-                VehicleArtwork(openings: state.openings).frame(maxHeight: 195)
+                if theme != .signature { VehicleArtwork(openings: state.openings).frame(maxHeight: 195) }
+                else { AccessNotices(state: state) }
                 WarningsCard(state: state)
             }
         }

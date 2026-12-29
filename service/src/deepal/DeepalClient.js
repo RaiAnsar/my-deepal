@@ -736,7 +736,7 @@ class DeepalClient {
    * the endpoint rejects nulls, and "off" is `switch: 0` without a level.
    * @param {{driver?: number, passenger?: number}} levels
    */
-  setSeatHeat(vehicleId, { driver, passenger } = {}) {
+  setSeatHeat(vehicleId, { driver, passenger } = {}, beforeSend) {
     const payload = { command: 'seats_heat' };
     const add = (prefix, level) => {
       if (level === undefined || level === null) return;
@@ -746,26 +746,26 @@ class DeepalClient {
     };
     add('master', driver);
     add('copilot', passenger);
-    return this._signedCommand(this.paths.seatsHeat, vehicleId, payload);
+    return this._signedCommand(this.paths.seatsHeat, vehicleId, payload, { beforeSend });
   }
 
-  setSteeringWheelHeat(vehicleId, on) {
-    return this._signedCommand(this.paths.steeringWheelHeat, vehicleId, { command: 'steering_wheel_heating', open: Boolean(on) });
+  setSteeringWheelHeat(vehicleId, on, beforeSend) {
+    return this._signedCommand(this.paths.steeringWheelHeat, vehicleId, { command: 'steering_wheel_heating', open: Boolean(on) }, { beforeSend });
   }
 
   flashHonk(vehicleId, actionType) {
     return this._signedCommand(this.paths.flashingHonking, vehicleId, { command: 'flash_bee', type: actionType });
   }
 
-  setChargePlan(vehicleId, { path, payload }) {
-    return this._signedCommand(`${this.paths.charge}/${path}`, vehicleId, payload, { serialType: '2' });
+  setChargePlan(vehicleId, { path, payload }, beforeSend) {
+    return this._signedCommand(`${this.paths.charge}/${path}`, vehicleId, payload, { serialType: '2', ...(beforeSend && { beforeSend }) });
   }
 
-  setChargeLimit(vehicleId, percent) {
+  setChargeLimit(vehicleId, percent, beforeSend) {
     return this._signedCommand(this.paths.chargePercentage, vehicleId, {
       chargePercentageMax: Math.round(percent),
       command: 'charge_max',
-    }, { serialType: '2' });
+    }, { serialType: '2', ...(beforeSend && { beforeSend }) });
   }
 
   /** Classify a command result: pending | success | already_done | failed. */

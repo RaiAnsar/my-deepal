@@ -36,7 +36,7 @@ struct VehicleHero: View {
                         geometry.size.width < minimumStageWidth
                     } action: { narrowStage = $0 }
                     .background {
-                        LinearGradient(colors: theme == .studio ? [.clear, .clear] : [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
+                        LinearGradient(colors: [Theme.surface, theme.accent.opacity(theme == .milky ? 0.19 : 0.08)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     }
                 Button(action: openEnergy) {
@@ -73,7 +73,7 @@ struct VehicleHero: View {
                 if let range = model.batteryOnly ? state.battery?.rangeKm : (state.totalRangeKm ?? state.battery?.rangeKm) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(range.rounded().formatted(.number.precision(.fractionLength(0))))
-                            .font(.system(size: rangeSize * (theme == .milky ? 1.22 : 1), weight: .semibold, design: theme == .studio ? .default : .rounded))
+                            .font(.system(size: rangeSize * (theme == .milky ? 1.22 : 1), weight: .semibold, design: .rounded))
                             .tracking(-1.3)
                             .monospacedDigit()
                         Text("km").font(.headline).foregroundStyle(Theme.muted)
@@ -399,7 +399,7 @@ struct HorizonScene: View {
                 LinearGradient(colors: [Color(white: 0.07), Color(white: 0.17), Color(white: 0.08)],
                                startPoint: .top, endPoint: .bottom)
             } else {
-                Image("Horizon").resizable()
+                Image("Horizon").resizable().saturation(0.60).brightness(-0.06)
                     .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.48), location: 0),
                                                     .init(color: .clear, location: 0.46),
                                                     .init(color: .clear, location: 0.76),
@@ -467,17 +467,13 @@ struct HorizonScene: View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            let ring = Ellipse().stroke(mint, lineWidth: 1.6)
+            let ring = Ellipse().fill(.black.opacity(0.42)).blur(radius: 10)
             ZStack {
-                ZStack {
-                    ring.opacity(0.7)
-                    ring.blur(radius: 3)
-                    Ellipse().stroke(mint.opacity(0.46), lineWidth: 8).blur(radius: 9)
-                }
+                ring
                 .frame(width: w * 0.98, height: w * 0.185)
                 .position(x: w / 2, y: h - w * 0.088)
                 VehicleArtwork(openings: state.openings)
-                    .frame(width: w * 1.13, height: w * 1.13 / 1.5)
+                    .frame(width: w * 1.08, height: w * 1.08 / 1.5)
                     .position(x: w * 0.495, y: h - w * 0.234)
             }
         }

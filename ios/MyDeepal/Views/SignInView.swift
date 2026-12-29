@@ -419,10 +419,10 @@ private struct SampleCar: View {
 
     var body: some View {
         TabView(selection: $section) {
-            Tab(theme == .studio ? "Home" : "Car", systemImage: "car.side.fill", value: 0) {
+            Tab(theme.separateControls ? "Home" : "Car", systemImage: "car.side.fill", value: 0) {
                 MainView(model: model, showSettings: $showSettings) { section = 1 }
             }
-            if theme == .studio {
+            if theme.separateControls {
                 Tab("Controls", systemImage: "slider.horizontal.3", value: 2) {
                     MainView(model: model, showSettings: $showSettings, controlsOnly: true) { section = 1 }
                 }
@@ -433,7 +433,7 @@ private struct SampleCar: View {
             section = destination == .energy ? 1 : destination == .controls ? 2 : 0
         })
         .onChange(of: theme) { _, value in
-            if value != .studio && section == 2 { section = 0 }
+            if !value.separateControls && section == 2 { section = 0 }
         }
         .safeAreaInset(edge: .top) {
             HStack {

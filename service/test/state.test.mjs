@@ -276,3 +276,45 @@ test('MQTT access groups survive unrelated fields without borrowing readings or 
   merge({trunk:1});
   assert.equal(p.trunk,undefined);
 });
+
+test('an unrelated MQTT update cannot confirm a heater or seat change',async()=>{
+  const {observation}=await import('../src/control-evidence.mjs');
+  const p={};
+  const merge=params=>mqtt.mergeCondition(p,params);
+  const state=()=>buildState({live:condition.parseCondition(condition.normalizeS05Params(p)),now:NOW+10});
+  const check=body=>observation(state(),body,NOW,NOW+10);
+  const off={type:'climate',on:false};
+  const seats={type:'seatHeat',driver:0,passenger:0};
+  merge({lastUpdatedTime:NOW-1,airStatus:0,driverSeatHeatStatus:0,passengerSeatHeatStatus:0});
+  merge({lastUpdatedTime:NOW+1,soc:60});
+  assert.equal(check(off),'waiting');
+  assert.equal(check(seats),'waiting');
+  merge({lastUpdatedTime:NOW+2,airStatus:1,passengerSeatHeatStatus:0});
+  assert.equal(check(off),'different');
+  assert.equal(check(seats),'waiting');
+  assert.equal(check({type:'seatHeat',passenger:0}),'matched');
+  merge({lastUpdatedTime:NOW+3,airStatus:0,driverSeatHeatStatus:0});
+  assert.equal(check(off),'matched');
+  assert.equal(check(seats),'matched');
+  merge({airStatus:0,driverSeatHeatStatus:0});
+  merge({lastUpdatedTime:NOW+5,soc:61});
+  assert.equal(check(off),'waiting');
+  assert.equal(check(seats),'waiting');
+  merge({lastUpdatedTime:NOW+6,airStatus:'',driverSeatHeatStatus:6});
+  assert.equal(check(off),'waiting');
+  assert.equal(check(seats),'waiting');
+  merge({lastUpdatedTime:NOW+7,airStatus:1});
+  assert.equal(check({type:'climate',on:true,tempC:22}),'waiting');
+  merge({lastUpdatedTime:NOW+8,airConditioningSetTemperature:22});
+  assert.equal(check({type:'climate',on:true,tempC:22}),'matched');
+  assert.equal(check({type:'climate',on:true,tempC:25}),'different');
+  const status=condition.parseCondition(condition.normalizeS05Params({lastUpdatedTime:NOW+9,airStatus:1}));
+  const next=buildState({live:status,prev:state(),now:NOW+10});
+  const start={type:'climate',on:true,tempC:22};
+  assert.equal(next.climate.targetReportedAt,NOW+8);
+  assert.equal(observation(next,start,NOW,NOW+10),'matched');
+  assert.equal(observation(next,start,NOW+8,NOW+10),'waiting');
+  const untimed=buildState({live:{...status,targetTemperatureC:24,
+    fieldTimes:{airStatus:NOW+9,airConditioningSetTemperature:null}},prev:next,now:NOW+10});
+  assert.equal(observation(untimed,{...start,tempC:24},NOW,NOW+10),'waiting');
+});

@@ -143,8 +143,13 @@ abstract class NativeScreens {
         space(parent,7);
         parent.addView(track,MATCH_PARENT,dp(6));
     }
+    boolean signature() { return "signature".equals(str("theme")); }
     void colors() {
         boolean light = !"compact".equals(str("theme"));
+        if (signature()) {
+            int mode=context.getResources().getConfiguration().uiMode;
+            light=(mode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
         bg = light ? 0xffeef4f5 : 0xff080c10;
         panel = light ? Color.WHITE : 0xff141a22;
         hero = light ? 0xffd6efed : 0xff182930;
@@ -162,6 +167,16 @@ abstract class NativeScreens {
             accent = 0xff6944ab;
             ink = 0xff241c39;
             muted = 0xff625774;
+        }
+        if (signature()) {
+            bg=light?0xfff5faf9:0xff081312;
+            hero=light?0xffd2f2eb:0xff113431;
+            panel=light?0xffffffff:0xff132422;
+            tile=light?0xffe2f2ee:0xff1a3632;
+            edge=light?0xffcfe5e0:0xff28433f;
+            ink=light?0xff112d2a:0xfff4fffb;
+            muted=light?0xff486962:0xffa1bcb7;
+            accent=light?0xff006e66:0xff54dfc8;
         }
         red = light ? 0xffb82429 : 0xffff8780;
     }
@@ -563,9 +578,15 @@ abstract class NativeScreens {
             labels[i]=entry.optString(1);
             if (str("theme").equals(entry.optString(0))) selected=i;
         }
-        options(looks,labels,selected,index->send("appearance",new JSONObject(
-                Collections.singletonMap("theme",themes.optJSONArray(index).optString(0)))));
-        note(looks,yes("controls")?"Light dashboard with a separate Controls tab." :
+        for (int i=0;i<labels.length;i++) {
+            final String key=themes.optJSONArray(i).optString(0);
+            item(looks,labels[i],i==selected?"Selected":"",null,0);
+            View choice=looks.getChildAt(looks.getChildCount()-1);
+            choice.setSelected(i==selected);
+            ripple(choice,Color.TRANSPARENT,14);
+            action(choice,()->send("appearance",new JSONObject(Collections.singletonMap("theme",key))));
+        }
+        note(looks,signature()?"A teal dashboard that follows your phone’s appearance. Explore Vehicle, Climate and Seats in Controls." :
                 "compact".equals(str("theme"))?"Dark dashboard with controls on the Car tab.":"Light dashboard with soft lavender accents.",muted);
         item(group(body),"App icon","","appIcon",R.drawable.ic_settings);
         if (yes("background") || yes("setup")) {
@@ -586,6 +607,20 @@ abstract class NativeScreens {
             space(body,18);
             body.addView(button(str("exit"),"exit",yes("sample") ? accent : red,panel),MATCH_PARENT,WRAP_CONTENT);
         }
+        space(body,12);
+        TextView credit=type("Signature design and artwork by Malik Zaka ↗",13,accent,false);
+        credit.setGravity(CENTER);
+        credit.setMinHeight(dp(48));
+        ripple(credit,Color.TRANSPARENT,12);
+        action(credit,()->{
+            try {
+                context.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/malikzaka786/my-deepal/tree/ios-redesign/docs/ios-redesign")));
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                Toast.makeText(context,"No browser available",Toast.LENGTH_SHORT).show();
+            }
+        });
+        body.addView(credit,MATCH_PARENT,WRAP_CONTENT);
     }
 
     private void accessControl(LinearLayout body) {
@@ -623,7 +658,7 @@ abstract class NativeScreens {
         });
     }
 
-    private void seats(LinearLayout body) {
+    final void seats(LinearLayout body) {
         note(body,"Select a level to review the request.",muted);
         JSONArray seats=list("rows");
         for (int i=0;i<seats.length();i++) {
@@ -656,6 +691,125 @@ abstract class NativeScreens {
         body.addView(copy,MATCH_PARENT,WRAP_CONTENT);
     }
 
+    private void presets(LinearLayout body) {
+        TextView select=button("Choose a battery estimate","",accent,tile);
+        action(select,()->{
+            boolean petrol=yes("fuelRates");
+            String[] labels=petrol?new String[]{"S05 · 27.28","S07 · 31.73","S07 · 39.05","L07 · 28.39","L07 · 35.07"}:
+                    new String[]{"S05 · 56.12","S05 · 68.8","S07 · 79.97"};
+            String scope=str("historyScope");
+            new AlertDialog.Builder(context).setTitle("Brochure estimates (kWh)").setItems(labels,(dialog,index)->{
+                if (data==null || !scope.equals(str("historyScope")) || petrol!=yes("fuelRates") ||
+                        !"editRate".equals(str("detail")) || yes("busy")) return;
+                EditText capacity=surface.findViewWithTag("capacity");
+                if (capacity!=null) capacity.setText(labels[index].split(" · ")[1]);
+            }).setNegativeButton("Cancel",null).show();
+        });
+        space(body,10);
+        body.addView(select,MATCH_PARENT,WRAP_CONTENT);
+        note(body,"Choose the correct powertrain first. Brochure estimates can exceed usable capacity. Check your trim and adjust the value.",muted);
+    }
+
+    void maintenance(LinearLayout body,boolean compact) {
+        if (str("historyScope").isEmpty()) return;
+        JSONObject plan=data.optJSONObject("servicePlan");
+        if (compact && !yes("serviceSoon")) return;
+        String title=yes("electricOnly")?"Vehicle service":"Oil change";
+        LinearLayout box=card(body);
+        if (compact) {
+            pair(box,title,str("serviceLeft"),16);
+            note(box,"Last report · "+str("odo")+" · "+(yes("controls")?"Health":"Diagnostics")+" for details",warn);
+            bind(box,"tabDiagnostics");
+            return;
+        }
+        box.addView(type("Maintenance",21,ink,true));
+        if (plan==null) {
+            note(box,"Set up reminders for "+title.toLowerCase(Locale.ROOT)+" using the distances in your service booklet.",muted);
+        } else {
+            LinearLayout banner=row(), labels=column();
+            GradientDrawable tint=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff006b6b,0xff002c33});
+            tint.setCornerRadius(dp(18));
+            banner.setPadding(dp(16),dp(18),dp(14),dp(18));
+            banner.setBackground(tint);
+            labels.addView(type("Next "+title.toLowerCase(Locale.ROOT),15,Color.WHITE,true));
+            space(labels,6);
+            labels.addView(type(str("serviceLeft").isEmpty()?"Mileage unavailable":str("serviceLeft"),24,Color.WHITE,true));
+            space(labels,6);
+            labels.addView(type("Due at "+plan.optInt("due")+" km",15,Color.WHITE,false));
+            flex(banner,labels);
+            banner.addView(icon(yes("electricOnly")?R.drawable.ic_vehicle:R.drawable.ic_service_drop,0xff96f5d9),dp(56),dp(86));
+            space(box,12);
+            box.addView(banner,MATCH_PARENT,WRAP_CONTENT);
+            if (yes("serviceSoon")) note(box,"Service reminder · "+str("serviceLeft"),warn);
+            space(box,12);
+            pair(box,"Service interval",plan.optInt("interval")+" km",15);
+            pair(box,"Following service",(plan.optInt("due")+plan.optInt("interval"))+" km",15);
+            if (plan.optInt("completed",-1)>=0) pair(box,"Last service",plan.optInt("completed")+" km",15);
+            note(box,"Last reported · "+str("odo"),muted);
+            serviceButton(box,"Record completed service",plan,true);
+        }
+        serviceButton(box,plan==null?"Set up service reminder":"Edit schedule",plan,false);
+    }
+
+    private void serviceButton(LinearLayout box,String title,JSONObject plan,boolean completing) {
+        TextView button=button(title,"",accent,tile);
+        space(box,10);
+        box.addView(button,MATCH_PARENT,WRAP_CONTENT);
+        action(button,()->{
+            boolean ev=yes("electricOnly");
+            String scope=str("historyScope");
+            AlertDialog.Builder dialog=new AlertDialog.Builder(context);
+            LinearLayout fields=new LinearLayout(dialog.getContext());
+            fields.setOrientation(LinearLayout.VERTICAL);
+            fields.setPadding(dp(22),dp(12),dp(22),0);
+            String[] names=completing?new String[]{"Service odometer (km)"}:
+                    new String[]{"Next due at (km)","Then every (km)","Remind before (km)"};
+            String[] keys=completing?new String[]{"completed"}:new String[]{"due","interval","lead"};
+            EditText[] inputs=new EditText[keys.length];
+            for (int i=0;i<keys.length;i++) {
+                TextView label=new TextView(dialog.getContext());
+                label.setText(names[i]);
+                fields.addView(label);
+                EditText input=inputs[i]=new EditText(dialog.getContext());
+                input.setId(generateViewId());
+                label.setLabelFor(input.getId());
+                input.setInputType(InputType.TYPE_CLASS_NUMBER);
+                input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)});
+                if (!completing) input.setText(plan==null?(i==2?"200":""):plan.optString(keys[i]));
+                fields.addView(input);
+            }
+            ScrollView wrapper=new ScrollView(dialog.getContext());
+            wrapper.addView(fields);
+            AlertDialog edit=dialog.setTitle(title).setView(wrapper).setPositiveButton("Save",null)
+                    .setNegativeButton("Cancel",null).show();
+            edit.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if (client.closed || data==null || ev!=yes("electricOnly") || !scope.equals(str("historyScope")) ||
+                        !"Diagnostics".equals(str("page")) || !str("detail").isEmpty()) { edit.dismiss(); return; }
+                if (yes("busy")) { Toast.makeText(context,"Please wait for refresh",Toast.LENGTH_SHORT).show(); return; }
+                Map<String,Object> values=new HashMap<>();
+                values.put("scope",scope);
+                values.put("ev",ev);
+                values.put("completed",plan==null?-1:plan.optInt("completed",-1));
+                for (int i=0;i<inputs.length;i++) {
+                    try { values.put(keys[i],Integer.parseInt(inputs[i].getText().toString())); }
+                    catch (NumberFormatException invalid) { inputs[i].setError("Enter whole kilometres"); return; }
+                }
+                if (completing) {
+                    values.put("due",(int)values.get("completed")+plan.optInt("interval"));
+                    values.put("interval",plan.optInt("interval"));
+                    values.put("lead",plan.optInt("lead"));
+                }
+                JSONObject next=new JSONObject(values);
+                if (!ServicePlan.valid(next,plan)) {
+                    inputs[0].setError(completing?"Check your service odometer":"Check the due mileage and use a reminder shorter than the interval");
+                    return;
+                }
+                edit.dismiss();
+                send("servicePlan",next);
+            });
+        });
+    }
+
     private void rates(LinearLayout body) {
         pick(group(body),"Powertrain","trains","powertrain",false);
         heading(body,"Electricity");
@@ -663,8 +817,10 @@ abstract class NativeScreens {
         field(ev,"price","AC and driving rate per kWh");
         field(ev,"dcPrice","DC fast charging per kWh");
         note(ev,"Enter the station rate, for example PKR 100–150 per kWh. Changing a rate keeps previous purchase prices in this currency. Drives use the standard rates.",muted);
+        drafts.putIfAbsent("currency",str("currency"));
         field(ev,"currency","Currency (3 letters)");
-        field(ev,"capacity","Battery capacity (kWh)");
+        field(ev,"capacity","Usable battery capacity (kWh)");
+        presets(ev);
         if (yes("fuelRates")) {
             heading(body,"Fuel");
             LinearLayout fuel=card(body);
@@ -797,12 +953,12 @@ abstract class NativeScreens {
             body.addView(car,MATCH_PARENT,dp(142));
         }
         LinearLayout choices=group(body);
-        boolean studio=yes("controls");
-        guideRow(choices,studio?"Controls":"Car","Doors, windows, climate and seat controls",
-                studio?"tabControls":"tabCar",R.drawable.ic_vehicle);
-        guideRow(choices,"Charging",(studio?"Home":"Car")+" → Charging for targets and schedules","chargeControls",R.drawable.ic_energy);
+        boolean separateControls=yes("controls");
+        guideRow(choices,separateControls?"Controls":"Car","Doors, windows, climate and seat controls",
+                separateControls?"tabControls":"tabCar",R.drawable.ic_vehicle);
+        guideRow(choices,"Charging",(separateControls?"Home":"Car")+" → Charging for targets and schedules","chargeControls",R.drawable.ic_energy);
         guideRow(choices,"Energy","Drives, charging history and costs","tabEnergy",R.drawable.ic_clock);
-        guideRow(choices,studio?"Health":"Diagnostics","Battery and fault checks with an OBD adapter",
+        guideRow(choices,separateControls?"Health":"Diagnostics","Service reminders, battery and fault checks",
                 "tabDiagnostics",R.drawable.ic_health);
         note(body,"Tap the gear for appearance, widgets and support. Set your rates in Energy.",muted);
     }

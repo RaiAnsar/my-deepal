@@ -1,7 +1,7 @@
 'use strict';
 
 const tls = require('tls');
-const { ACCESS_TIME } = require('./condition');
+const { ACCESS_TIME, FIELD_TIMES } = require('./condition');
 const { aesCbcEncrypt, aesCbcDecrypt } = require('./crypto');
 const { DeepalAPIError } = require('./errors');
 
@@ -604,6 +604,12 @@ const reportTime = p => p.lastUpdatedTime ?? p.lastUpdatedAt ?? p.latestDate;
 // never supply a newer timestamp for previously collected access readings.
 function mergeCondition(partial, params) {
   const at = reportTime(params);
+  // A battery-only packet cannot date an older HVAC or seat reading.
+  const times = partial[FIELD_TIMES] ??= {};
+  for (const field of ['airStatus','airConditioningSetTemperature','driverSeatHeatStatus','passengerSeatHeatStatus',
+      'driverSeatAirStatus','passengerSeatAirStatus']) {
+    if (Object.hasOwn(params,field)) times[field] = at ?? null;
+  }
   const affected = accessGroups.filter(group => group.some(k => Object.hasOwn(params,k)));
   if (affected.length) {
     const replace = at != null && at === partial[ACCESS_TIME] ? affected : accessGroups;

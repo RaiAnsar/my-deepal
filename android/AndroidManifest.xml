@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.acefina.mydeepal.community" android:versionCode="13" android:versionName="1.0-beta13">
+    package="com.acefina.mydeepal.community" android:versionCode="14" android:versionName="1.0-beta14">
     <queries>
         <package android:name="com.changan.auto"/>
     </queries>

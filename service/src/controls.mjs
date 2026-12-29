@@ -35,7 +35,11 @@ function cipher(binding, iv) {
 // native UI. Signatures use P-256 / SHA256 with DER encoding on both platforms.
 export async function control(car,digest,secret,route,body) {
   if (car.env.HOSTED_CONTROLS !== 'on' || !car.hosted || !secret) return fail('unsupported');
-  if (car.busy.has('control')) return fail('busy');
+  if (car.busy.has('control')) {
+    const command = route === 'POST control/challenge' && actions.get(body.action);
+    if (command) await recordControl(car.store,command.type,'preparing','busy',now(),command);
+    return fail('busy');
+  }
   car.busy.add('control');
   let background;
   try {
@@ -128,13 +132,14 @@ export async function control(car,digest,secret,route,body) {
       // at the actual send boundary (after any wake or serial-number wait).
       const state = await car.store.get('state');
       const attempt = {id:ticket.requestId ?? crypto.randomUUID(),action,
-        after:Math.max(now(), state?.accessReportedAt ?? state?.updatedAt ?? 0)};
+        after:Math.max(now(),state?.accessReportedAt ?? 0,state?.updatedAt ?? 0)};
       await car.store.put('lastAccess',attempt);
       if (!current() || ticket.until <= now()) {
         await car.store.delete('lastAccess');
         throw new Error('Expired control');
       }
       car.observeAccess(attempt);
+      return attempt;
     }};
     const result = await car.performCommand({...actions.get(action),waitSeconds:15},
       task => { background = task; },null,authorization);
